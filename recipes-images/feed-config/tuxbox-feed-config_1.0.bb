@@ -2,7 +2,7 @@ DESCRIPTION = "Tuxbox image feed configuration"
 # derived from poky-feed-config
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
-PR = "r4"
+PR = "r5"
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 INHIBIT_DEFAULT_DEPS = "1"
 
@@ -10,6 +10,11 @@ DEPENDS = "opkg"
 
 IPK_FEED_SERVER ?= ""
 FEED_DEPLOYDIR_BASE_URI ?= ""
+
+# The architecture directories of the feed, one opkg source each: the
+# architecture independent packages, the ones for the CPU tuning and the
+# ones built for this machine.
+TUXBOX_FEED_ARCHS ?= "all ${TUNE_PKGARCH} ${MACHINE_ARCH}"
 
 do_compile () {
 	# Create a new directory with the path ${S}/${sysconfdir}/opkg/, if not exists.
@@ -31,29 +36,25 @@ do_compile () {
 	if [ -n "$feed_uri" ]; then
 		echo "# URI prefix '${feed_uri}'" >> $basefeedconf
 		echo "# is set by IPK_FEED_SERVER or FEED_DEPLOYDIR_BASE_URI." >> $basefeedconf
-		echo "# Architectures are derived from deploy/ipk when available." >> $basefeedconf
-		echo "# Otherwise, a fallback arch list is used." >> $basefeedconf
+		echo "# One source per architecture directory of the feed." >> $basefeedconf
 	else
 		echo "# set the IPK_FEED_SERVER or FEED_DEPLOYDIR_BASE_URI variable during build to" >> $basefeedconf
 		echo "# configure real feeds here." >> $basefeedconf
 	fi
 	echo "#" >> "$basefeedconf"
 
-	# Use the find command to locate all subdirectories in ${DEPLOY_DIR_IPK} that
-	# contain packages. Fall back to standard archs if the deploy dir is empty.
-	# For each arch, construct a feed URI and append a line with the format
-	# src/gz FNAME URI.
-	ipkgarchs=""
-	if [ -d "${DEPLOY_DIR_IPK}" ]; then
-		ipkgarchs=$(find ${DEPLOY_DIR_IPK} -mindepth 1 -maxdepth 1 -type d -printf '%f\n')
-	fi
-	if [ -z "$ipkgarchs" ]; then
-		ipkgarchs="all ${PACKAGE_EXTRA_ARCHS} ${MACHINE_ARCH}"
-	fi
-	for arch in $ipkgarchs; do
+	# For each architecture directory of the feed, append a line with the
+	# format src/gz FNAME URI.
+	seen=""
+	for arch in ${TUXBOX_FEED_ARCHS}; do
 # 		if [[ $arch == "any" || $arch == "noarch" ]]; then
 # 			continue
 # 		fi
+		# opkg refuses a source name that is declared twice.
+		case " $seen " in
+			*" $arch "*) continue ;;
+		esac
+		seen="$seen $arch"
 		FNAME="$arch"
 		if [ -n "$feed_uri" ]; then
 			URI="${feed_uri}/$arch"
