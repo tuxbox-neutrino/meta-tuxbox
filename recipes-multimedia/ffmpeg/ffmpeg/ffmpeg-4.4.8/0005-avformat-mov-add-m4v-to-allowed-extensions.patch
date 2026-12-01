@@ -1,0 +1,37 @@
+From 12cff3f4e50f3b40bdb442a16de38013e1fe5cc8 Mon Sep 17 00:00:00 2001
+From: tark1998 <tark1998@gmail.com>
+Date: Wed, 18 Mar 2026 14:56:57 +0900
+Subject: [PATCH 5/5] avformat/mov: add m4v to allowed extensions
+
+M4V is a standard extension for MPEG-4 video files, commonly used by
+Apple devices and software. While it is functionally similar to MP4,
+it was missing from the list of recognized extensions for the
+MOV/MP4 demuxer.
+
+(cherry picked from commit 442e6c80bf5cbaf39843319f16ef84af8ce82464)
+
+[Adapted to ffmpeg 4.4: the extension list there has no avif, heic
+and heif.]
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/442e6c80bf5cbaf39843319f16ef84af8ce82464]
+Signed-off-by: developers <developers@tuxbox-neutrino.org>
+---
+ libavformat/mov.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index fb0203cf45..b6905f0283 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -8410,7 +8410,7 @@ AVInputFormat ff_mov_demuxer = {
+     .long_name      = NULL_IF_CONFIG_SMALL("QuickTime / MOV"),
+     .priv_class     = &mov_class,
+     .priv_data_size = sizeof(MOVContext),
+-    .extensions     = "mov,mp4,m4a,3gp,3g2,mj2,psp,m4b,ism,ismv,isma,f4v",
++    .extensions     = "mov,mp4,m4a,3gp,3g2,mj2,psp,m4v,m4b,ism,ismv,isma,f4v",
+     .read_probe     = mov_probe,
+     .read_header    = mov_read_header,
+     .read_packet    = mov_read_packet,
+-- 
+2.47.3
+

@@ -1,0 +1,42 @@
+From 1545d273c13494fe52b2ba6cc511229b0c7ade9c Mon Sep 17 00:00:00 2001
+From: Michael Niedermayer <michael@niedermayer.cc>
+Date: Thu, 24 Sep 2026 21:54:52 +0200
+Subject: [PATCH 2/5] avformat/mov: validate the per-sample IV size before
+ storing it
+
+Fixes: heap-buffer-overflow (write)
+Fixes: gSJzpqrLJWHW
+Fixes: ANT-2026-B5JD9MD9-poc17.mp4
+Fixes: ANT-2026-B5JD9MD9-poc255.mp4
+Found-by: Claude and Ada Logics
+(cherry picked from commit ae348e4aa24634a00ee41285b59817fcb190d7e9)
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/ae348e4aa24634a00ee41285b59817fcb190d7e9]
+Signed-off-by: developers <developers@tuxbox-neutrino.org>
+---
+ libavformat/mov.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index 9d4a9108ad..fb0203cf45 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -6653,12 +6653,12 @@ static int mov_read_tenc(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+         if (!sc->cenc.encryption_index)
+             return AVERROR(ENOMEM);
+     }
+-    sc->cenc.per_sample_iv_size = avio_r8(pb);
+-    if (sc->cenc.per_sample_iv_size != 0 && sc->cenc.per_sample_iv_size != 8 &&
+-        sc->cenc.per_sample_iv_size != 16) {
++    iv_size = avio_r8(pb);
++    if (iv_size != 0 && iv_size != 8 && iv_size != 16) {
+         av_log(c->fc, AV_LOG_ERROR, "invalid per-sample IV size value\n");
+         return AVERROR_INVALIDDATA;
+     }
++    sc->cenc.per_sample_iv_size = iv_size;
+     if (avio_read(pb, sc->cenc.default_encrypted_sample->key_id, 16) != 16) {
+         av_log(c->fc, AV_LOG_ERROR, "failed to read the default key ID\n");
+         return AVERROR_INVALIDDATA;
+-- 
+2.47.3
+

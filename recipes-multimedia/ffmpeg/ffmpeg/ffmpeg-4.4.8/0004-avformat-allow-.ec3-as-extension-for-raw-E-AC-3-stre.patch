@@ -1,0 +1,53 @@
+From 25ccb0141f114dff5eb8a7c515c9770f29e373bd Mon Sep 17 00:00:00 2001
+From: Ruben Gonzalez <rgonzalez@fluendo.com>
+Date: Thu, 23 Jun 2022 14:14:36 +0200
+Subject: [PATCH 4/5] avformat: allow .ec3 as extension for raw E-AC-3 stream
+
+In addition to .eac3, .ec3 is also commonly used by people to name raw
+E-AC-3 streams. Enables automatic recognition of the eac3 format for
+the .ac3 extension.
+
+For instance Dolby Digital Plus software only support files with
+.ec3. Files with .eac3 are not supported. Check issue #18 in the
+public dlb_mp4base repository from DolbyLaboratories.
+
+Signed-off-by: Ruben Gonzalez <rgonzalez@fluendo.com>
+Signed-off-by: Anton Khirnov <anton@khirnov.net>
+(cherry picked from commit 2d8d7f859216dbddcb72ad2cba9d5e8489304e32)
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/2d8d7f859216dbddcb72ad2cba9d5e8489304e32]
+Signed-off-by: developers <developers@tuxbox-neutrino.org>
+---
+ libavformat/ac3dec.c | 2 +-
+ libavformat/rawenc.c | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/libavformat/ac3dec.c b/libavformat/ac3dec.c
+index 1f87939388..0458b8b142 100644
+--- a/libavformat/ac3dec.c
++++ b/libavformat/ac3dec.c
+@@ -131,7 +131,7 @@ AVInputFormat ff_eac3_demuxer = {
+     .read_header    = ff_raw_audio_read_header,
+     .read_packet    = ff_raw_read_partial_packet,
+     .flags          = AVFMT_GENERIC_INDEX,
+-    .extensions     = "eac3",
++    .extensions     = "eac3,ec3",
+     .raw_codec_id   = AV_CODEC_ID_EAC3,
+     .priv_data_size = sizeof(FFRawDemuxerContext),
+     .priv_class     = &eac3_demuxer_class,
+diff --git a/libavformat/rawenc.c b/libavformat/rawenc.c
+index caec297f4a..a4b6605c8d 100644
+--- a/libavformat/rawenc.c
++++ b/libavformat/rawenc.c
+@@ -223,7 +223,7 @@ AVOutputFormat ff_eac3_muxer = {
+     .name              = "eac3",
+     .long_name         = NULL_IF_CONFIG_SMALL("raw E-AC-3"),
+     .mime_type         = "audio/x-eac3",
+-    .extensions        = "eac3",
++    .extensions        = "eac3,ec3",
+     .audio_codec       = AV_CODEC_ID_EAC3,
+     .video_codec       = AV_CODEC_ID_NONE,
+     .init              = force_one_stream,
+-- 
+2.47.3
+

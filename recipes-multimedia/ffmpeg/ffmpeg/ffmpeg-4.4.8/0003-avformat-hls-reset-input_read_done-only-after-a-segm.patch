@@ -1,0 +1,54 @@
+From 07cf94a94a0f8501574d1ca99d9c69492d61e171 Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Wed, 2 Dec 2026 00:15:53 +0100
+Subject: [PATCH 3/5] avformat/hls: reset input_read_done only after a segment
+ was opened
+
+read_data() clears input_read_done before it tries to open the next
+segment. With http_persistent the connection of the previous segment
+stays in v->input for reuse. When open_input() then fails before it
+touches v->input - a SAMPLE-AES segment in MPEG-TS, which this branch
+cannot decrypt, after a clear first segment - the stale connection
+remains while the cleared flag says that it belongs to the current
+segment. Once the playlist is exhausted, the EOF retry in avio_feof()
+enters read_data() again, skips the open block and reads with
+current_segment() past the end of the segment list. Players that probe
+to the end of such a stream crash in read_from_url().
+
+Clear the flag after a successful open instead; FFmpeg master clears it
+there as well (d9242028a6). A failed open leaves the flag as it was, so
+the next call goes through the open block again and ends the playlist
+with AVERROR_EOF.
+
+Upstream-Status: Inappropriate [4.4 only; FFmpeg master clears the flag after a successful open as well, d9242028a6362b86dffa254b696c36bc41fac620]
+Signed-off-by: developers <developers@tuxbox-neutrino.org>
+---
+ libavformat/hls.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 047f6a4605..997cd6d580 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -1594,7 +1594,6 @@ reload:
+             goto reload;
+         }
+ 
+-        v->input_read_done = 0;
+         seg = current_segment(v);
+ 
+         /* load/update Media Initialization Section, if any */
+@@ -1619,6 +1618,10 @@ reload:
+             v->cur_seq_no += 1;
+             goto reload;
+         }
++        /* Clear the flag only once this segment is open. After a failed
++         * open it keeps its value, so a connection still left from the
++         * previous segment is not read as if it carried this one. */
++        v->input_read_done = 0;
+         just_opened = 1;
+     }
+ 
+-- 
+2.47.3
+
