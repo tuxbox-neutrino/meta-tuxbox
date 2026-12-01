@@ -3,27 +3,14 @@
 # Common image configuration for all Tuxbox-OS image variants
 
 require recipes-core/images/core-image-minimal.bb
+require recipes-distros/tuxbox/image/tuxbox-image-content.inc
 
 LICENSE = "MIT"
-
-# WiFi user-space tools are included by default to support USB sticks.
-# Set TUXBOX_WIFI = "0" to disable in local.conf.user.inc.
-TUXBOX_WIFI ?= "1"
-
-# Optional parity set for common community image defaults.
-# Set TUXBOX_COMMUNITY_PARITY = "1" to enable in local.conf.user.inc.
-TUXBOX_COMMUNITY_PARITY ?= "0"
 
 # Optional build-only prebuild for community parity tools.
 # Set TUXBOX_PREBUILD_COMMUNITY_PARITY = "1" to build optional recipes for
 # feeds without installing them into the image.
 TUXBOX_PREBUILD_COMMUNITY_PARITY ?= "0"
-
-# Runtime bootlogo shown before Neutrino starts. Coolstream/sysvinit remain
-# outside this first pass.
-TUXBOX_RUNTIME_BOOTLOGO ?= "1"
-TUXBOX_RUNTIME_BOOTLOGO_SYSTEMD = "${@bb.utils.contains('DISTRO_FEATURES', 'systemd', '1', '0', d)}"
-TUXBOX_RUNTIME_BOOTLOGO_PACKAGE = "${@'tuxbox-runtime-bootlogo' if d.getVar('TUXBOX_RUNTIME_BOOTLOGO') == '1' and d.getVar('TUXBOX_RUNTIME_BOOTLOGO_SYSTEMD') == '1' and not (d.getVar('MACHINE') or '').startswith('coolstream-') else ''}"
 
 # Build-only recipe list for parity tooling (not installed by default).
 TUXBOX_COMMUNITY_PARITY_EXTRA_RECIPES = " \
@@ -59,54 +46,10 @@ IMAGE_FEATURES += " \
     empty-root-password \
 "
 
-# Base packages from packagegroups
-IMAGE_INSTALL:append = " \
-    packagegroup-tuxbox-base \
-    packagegroup-tuxbox-neutrino \
-    packagegroup-tuxbox-tools-core \
-    ${@bb.utils.contains('TUXBOX_WIFI', '1', 'packagegroup-tuxbox-wifi', '', d)} \
-    ${@bb.utils.contains('TUXBOX_WIFI', '1', 'packagegroup-tuxbox-wifi-drivers', '', d)} \
-    ${@bb.utils.contains('TUXBOX_COMMUNITY_PARITY', '1', 'packagegroup-tuxbox-community-parity', '', d)} \
-"
-
-# Multimedia stack
-IMAGE_INSTALL:append = " \
-    packagegroup-tuxbox-multimedia \
-"
-
-# Bootlogo payload for machines that use splash.bin during image packaging.
-IMAGE_INSTALL:append = " \
-    ${@bb.utils.contains('MACHINE_FEATURES', 'bootsplash', 'tuxbox-bootlogo', '', d)} \
-"
-
-# Runtime bootlogo service for systemd-capable non-Coolstream images.
-IMAGE_INSTALL:append = " \
-    ${TUXBOX_RUNTIME_BOOTLOGO_PACKAGE} \
-"
-
-# System tools
-IMAGE_INSTALL:append = " \
-    vim-tiny \
-"
-
-# Flash/update tooling must be part of the base image.
-IMAGE_INSTALL:append = " \
-    flash-script \
-    ${@bb.utils.contains('TUXBOX_FLASH_MACHINE_CAP_OFGWRITE', '1', 'ofgwrite', '', d)} \
-"
-
-# Networking
-IMAGE_INSTALL:append = " \
-    packagegroup-tuxbox-network \
-    chrony \
-    chronyc \
-"
-
-# Filesystem support
-IMAGE_INSTALL:append = " \
-    ntfs-3g-ntfsprogs \
-    exfat-utils \
-"
+# The image installs the content list directly unless a recipe hands it
+# over to the package tuxbox-image-content.
+TUXBOX_IMAGE_INSTALL ?= "${TUXBOX_IMAGE_CONTENT}"
+IMAGE_INSTALL:append = " ${TUXBOX_IMAGE_INSTALL}"
 
 # Build optional parity tools for feeds without installing them in the image.
 EXTRA_IMAGEDEPENDS += "${@bb.utils.contains('TUXBOX_PREBUILD_COMMUNITY_PARITY', '1', d.getVar('TUXBOX_COMMUNITY_PARITY_EXTRA_RECIPES'), '', d)}"
