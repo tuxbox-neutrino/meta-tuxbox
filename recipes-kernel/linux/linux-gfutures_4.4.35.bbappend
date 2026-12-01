@@ -17,4 +17,10 @@ do_configure:prepend:hd60() {
 
 SRC_URI:append = " file://0008-arm-machine-power-off-fallback-to-restart.patch"
 
-PR:append = ".6"
+PR:append = ".7"
+
+# The kernel reaches a box with a flashed image. Installing the package
+# must not write the kernel partition of the running slot.
+pkg_postinst:kernel-image:hd60 () {
+	true
+}

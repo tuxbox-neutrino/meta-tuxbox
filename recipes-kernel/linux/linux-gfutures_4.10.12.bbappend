@@ -1,4 +1,4 @@
-PR:append = ".6"
+PR:append = ".7"
 
 FILESEXTRAPATHS:prepend := "${THISDIR}/linux-gfutures:"
 
@@ -69,4 +69,10 @@ do_configure:append() {
     else
         bbwarn "scripts/config not found, skipping kernel config tweaks"
     fi
+}
+
+# The kernel reaches a box with a flashed image. Installing the package
+# must not write the kernel partition of the running slot.
+pkg_postinst:kernel-image:hd51 () {
+	true
 }
