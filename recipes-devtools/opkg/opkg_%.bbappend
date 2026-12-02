@@ -10,11 +10,14 @@ LIC_FILES_CHKSUM += " \
 
 SRCREV_opkg-upgrade = "${AUTOREV}"
 
-PR:append = ".3"
+PR:append = ".4"
 
 SRC_URI += "git://github.com/dbt1/opkg-upgrade.git;protocol=https;name=opkg-upgrade;branch=master"
 
 do_install:append () {
         install -m 755 ${WORKDIR}/git/opkg-upgrade.sh ${D}${bindir}
         install -m 755 ${WORKDIR}/git/system-update ${D}${bindir}
+        # The images are built without recommended packages. A package
+        # installed by hand must not bring them in either.
+        echo "option no_install_recommends 1" >> ${D}${sysconfdir}/opkg/opkg.conf
 }
