@@ -11,4 +11,11 @@ python () {
 SSTATE_SKIP_CREATION:task-deploy = "1"
 do_deploy[nostamp] = "1"
 
-PR:append = ".2"
+# A nostamp task gets a new signature on every build, and every task that
+# depends on it inherits the change.  do_deploy therefore runs beside the
+# packaging tasks, not before them: the packages keep their signature and
+# with it the revision the PR service assigns.
+deltask deploy
+addtask deploy after do_install before do_build
+
+PR:append = ".3"
