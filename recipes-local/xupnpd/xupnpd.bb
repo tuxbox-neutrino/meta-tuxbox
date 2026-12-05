@@ -14,7 +14,7 @@ SRC_URI = "\
 "	
 
 PV = "${SRCPV}"
-PR = "r2"
+PR = "r3"
 
 S = "${WORKDIR}/git/src"
 
@@ -26,6 +26,9 @@ TUXBOX_LUA_PKGCONFIG = "${@'luajit' if d.getVar('TUXBOX_LUA_PROVIDER') == 'luaji
 
 SYSTEMD_SERVICE:${PN}:systemd = "xupnpd.service"
 SYSTEMD_AUTO_ENABLE:systemd = "enable"
+
+# The Neutrino feed plugin is packaged as xupnpd-content in meta-neutrino.
+RRECOMMENDS:${PN} += "${@bb.utils.contains('BBFILE_COLLECTIONS', 'neutrino', 'xupnpd-content', '', d)}"
 
 # this is very ugly, but the xupnpd makefile is utter crap :-(
 SRC = "main.cpp soap.cpp mem.cpp mcast.cpp luaxlib.cpp luaxcore.cpp luajson.cpp luajson_parser.cpp"
@@ -45,7 +48,6 @@ do_install () {
 		${D}${datadir}/xupnpd/playlists \
 		${D}${datadir}/xupnpd/plugins
 	install -D -m 0755 ${S}/xupnpd ${D}${bindir}/xupnpd
-	install -m 0644 ${S}/plugins/xupnpd_stb.lua ${D}${datadir}/xupnpd/plugins
 	cp -r ${S}/profiles	${D}${datadir}/xupnpd/
 	cp -r ${S}/ui		${D}${datadir}/xupnpd/
 	cp -r ${S}/www		${D}${datadir}/xupnpd/
