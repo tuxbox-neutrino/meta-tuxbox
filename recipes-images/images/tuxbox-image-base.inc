@@ -318,7 +318,6 @@ EXTRA_IMAGEDEPENDS = " \
 	favorites-to-bin \
 	heizoelpreise \
 	logomask \
-	myspass \
 	netzkino  \
 	rcu-switcher \
 	stb-log \
