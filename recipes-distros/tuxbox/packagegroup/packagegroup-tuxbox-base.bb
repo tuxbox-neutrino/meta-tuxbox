@@ -7,7 +7,7 @@ LICENSE = "MIT"
 
 inherit packagegroup
 
-PR = "r2"
+PR = "r3"
 
 RDEPENDS:${PN} = " \
     busybox \
@@ -32,6 +32,7 @@ RDEPENDS:${PN} = " \
     ca-certificates \
     tzdata \
     udev-extraconf \
+    os-release \
 "
 
 # Optional recommendations
