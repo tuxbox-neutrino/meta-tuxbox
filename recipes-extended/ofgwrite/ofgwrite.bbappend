@@ -51,6 +51,16 @@ PKGV = "${GITPKGVTAG}"
 # Bitstream Vera and the Arev terms; files/custom-licenses holds the
 # Arev text.
 LICENSE = "GPL-2.0-or-later & MIT & BitstreamVera & LicenseRef-Arev & OFL-1.1"
+# Licence files of the parts above, as their sources ship them; a
+# changed file stops the build. The LVGL files come from the archive
+# in SRC_URI and change only together with LVGL_SRCREV. A source tree
+# without lib/lvgl or tools/fonts fails in do_populate_lic.
+LIC_FILES_CHKSUM += " \
+	file://lib/lvgl/LICENCE.txt;md5=4570b6241b4fced1d1d18eb691a0e083 \
+	file://lib/lvgl/scripts/generators/built_in_font/font_license/Montserrat/OFL.txt;md5=b5170b54aff412cfd0bed5aa23205738 \
+	file://lib/lvgl/scripts/generators/built_in_font/font_license/FontAwesome5/LICENSE.txt;md5=57f9201afe70f877988912a7b233de47 \
+	file://tools/fonts/DejaVuSans-LICENSE.txt;md5=40be31bab1e825a1db5398a112e1dc0e \
+"
 
 # ofgwrite_place_lvgl does nothing with EXTERNALSRC (devtool), where the
 # archive is not fetched: a source tree that uses LVGL has to bring its
@@ -157,4 +167,4 @@ FILES:${PN}:append = " \
 SYSTEMD_SERVICE:${PN} = "tuxbox-flash-restore.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "enable"
 
-PR:append = ".18"
+PR:append = ".19"
