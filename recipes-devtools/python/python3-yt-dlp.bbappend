@@ -7,7 +7,7 @@
 # release that supports it until the image moves to Python >= 3.11.
 SRCREV = "6ccd977303412151ee23352c6257dd658ffc1987"
 
-PR:append = ".2"
+PR:append = ".3"
 
 do_compile() {
 	cd ${S}
@@ -51,3 +51,9 @@ FILES:${PN} = " \
 	${bindir}/yt-dlp \
 	${sysconfdir}/bash_completion.d/yt-dlp.bash-completion \
 "
+
+# The OE-A recipe gives all of ${datadir} to ${PN}-src. -src packages are
+# filled before all others, so the licence texts in ${datadir}/licenses
+# would land there instead of in ${PN}-lic. The zipapp installs nothing
+# else under ${datadir}.
+FILES:${PN}-src:remove = "${datadir}"
