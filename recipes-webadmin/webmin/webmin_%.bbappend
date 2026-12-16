@@ -1,9 +1,22 @@
 WEBMIN_PORT ?= "10000"
 WEBMIN_PORT:qemux86-64 = "10001"
 
-PR:append = ".5"
+PR:append = ".6"
 
-RRECOMMENDS:${PN}:append = " packagegroup-tuxbox-webmin-minimal"
+# Theme and modules come with every installation: the boxes install no
+# recommended packages (no_install_recommends in opkg.conf).
+RDEPENDS:${PN}:append = " packagegroup-tuxbox-webmin-minimal"
+
+# The Neutrino plugin that switches the service through systemctl. It is
+# recommended rather than required, so that it can be removed on its own;
+# Neutrino's package manager installs a plugin that a package recommends and
+# that depends on it together with that package. The plugin's recipe is in
+# the neutrino layer.
+RRECOMMENDS:${PN}:append = " ${@bb.utils.contains('DISTRO_FEATURES', 'systemd', bb.utils.contains('BBFILE_COLLECTIONS', 'neutrino', 'webmin-setup', '', d), '', d)}"
+
+# Neutrino's package manager offers removal only for packages of the
+# sections neutrino-plugin and optional.
+SECTION:${PN} = "optional"
 
 # This bbappend also lands on the webmin recipe in meta-openembedded, whose
 # FILESPATH does not include our directory.

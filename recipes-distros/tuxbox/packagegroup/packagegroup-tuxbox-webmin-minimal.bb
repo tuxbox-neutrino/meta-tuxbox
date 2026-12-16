@@ -1,16 +1,16 @@
 # Packagegroup: Tuxbox Webmin Minimal
 #
-# Curated Webmin subset for STB use-cases.
+# Theme and curated module subset for STB use-cases. webmin depends on this
+# group, not the other way round: an installed package that depends on
+# webmin keeps opkg from removing webmin.
 
-DESCRIPTION = "Tuxbox-OS minimal Webmin package set for STB devices"
+DESCRIPTION = "Tuxbox-OS minimal Webmin theme and module set for STB devices"
 LICENSE = "MIT"
-PR = "r2"
+PR = "r3"
 
 inherit packagegroup
 
 RDEPENDS:${PN} = " \
-    webmin \
-    webmin-setup \
     webmin-theme-authentic-theme \
     webmin-module-webmin \
     webmin-module-system-status \
