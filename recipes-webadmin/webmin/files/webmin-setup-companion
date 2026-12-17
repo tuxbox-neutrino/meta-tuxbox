@@ -1,0 +1,120 @@
+#!/bin/sh
+# Keeps the Neutrino plugin webmin-setup in step with webmin when opkg runs
+# on the shell. webmin's maintainer scripts call "queue install" after a fresh
+# installation and "queue remove" after a removal: that runs this script again
+# as a runtime systemd unit, outside the opkg run, in mode "install" or
+# "remove". opkg writes its status after all maintainer scripts and releases
+# its lock last, so the unit waits for the status and tries again while the
+# lock is taken. webmin's prerm stops both units while its opkg run holds the
+# lock, and each queue stops the unit of the other mode, so a unit never acts
+# on a webmin that was removed or installed again after it was queued.
+
+plugin=webmin-setup
+tries=300
+tab=$(printf '\t')
+
+queue() {
+	case "$0" in
+	/*) ;;
+	*)
+		echo "$0: call with its absolute path" >&2
+		return 1
+		;;
+	esac
+	if [ "$1" = install ]; then
+		other=remove
+		what="Install $plugin after webmin"
+	else
+		other=install
+		what="Remove $plugin after webmin"
+	fi
+	systemctl stop "webmin-setup-$other.service" >/dev/null 2>&1
+	unit=webmin-setup-$1.service
+	printf '[Unit]\nDescription=%s\n\n[Service]\nType=exec\nExecStart=%s %s\n' \
+		"$what" "$0" "$1" > /run/systemd/system/$unit || return 1
+	systemctl daemon-reload && systemctl --no-block restart "$unit"
+}
+
+case "$1" in
+queue)
+	case "$2" in
+	install | remove) queue "$2"; exit ;;
+	esac
+	;;
+install | remove)
+	mode=$1
+	;;
+esac
+if [ -z "${mode:-}" ]; then
+	echo "usage: $0 [queue] install|remove" >&2
+	exit 2
+fi
+
+# The removal runs from a copy in /run, as opkg deletes the original; the copy
+# goes when the unit ends or is stopped. On "systemctl stop" the script dies
+# of SIGTERM after the cleanup: systemd counts that as a clean stop, an exit
+# status 143 would leave the unit failed.
+if [ "$0" = /run/webmin-setup-companion ]; then
+	trap 'rm -f /run/webmin-setup-companion' EXIT
+	trap 'rm -f /run/webmin-setup-companion; trap - EXIT TERM; kill -TERM $$' TERM
+fi
+
+# opkg rewrites its status file in place, so a read during that write can miss
+# a package: a miss only delays the next try.
+installed() {
+	opkg status "$1" 2>/dev/null | grep -q '^Status: .* installed$'
+}
+
+while [ "$tries" -gt 0 ]; do
+	tries=$((tries - 1))
+	sleep 2
+	if [ "$mode" = install ]; then
+		# not yet written by the opkg run
+		installed webmin || continue
+		installed "$plugin" && exit 0
+		out=$(opkg install "$plugin" 2>&1)
+		rc=$?
+	else
+		# not yet written by the opkg run
+		installed webmin && continue
+		out=$(opkg remove "$plugin" 2>&1)
+		rc=$?
+		case "$out" in
+		*"is depended upon by packages"*)
+			# webmin itself is listed, as it recommends the plugin:
+			# webmin is installed after all
+			if printf '%s\n' "$out" | grep -q "${tab}webmin\$"; then
+				continue
+			fi
+			# opkg counts the recommendation of another package, such
+			# as neutrino-lua-plugins, as a dependency
+			out=$(opkg remove --force-depends "$plugin" 2>&1)
+			rc=$?
+			;;
+		esac
+	fi
+	case "$out" in
+	# another opkg run holds the lock
+	*"failed to capture privilege lock"*) continue ;;
+	esac
+	if [ "$rc" -eq 0 ]; then
+		case "$out" in
+		*"No packages removed."*) echo "$plugin is not installed" ;;
+		*) printf '%s\n' "$out" ;;
+		esac
+		exit 0
+	fi
+	printf '%s\n' "$out" >&2
+	exit 1
+done
+
+if [ "$mode" = install ]; then
+	echo "webmin is not installed or opkg stayed busy: $plugin not installed" >&2
+	exit 1
+fi
+if installed webmin; then
+	echo "webmin is installed: $plugin kept"
+	exit 0
+fi
+echo "opkg stayed busy: $plugin not removed" >&2
+exit 1

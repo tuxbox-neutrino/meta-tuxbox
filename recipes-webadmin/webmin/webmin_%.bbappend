@@ -1,7 +1,7 @@
 WEBMIN_PORT ?= "10000"
 WEBMIN_PORT:qemux86-64 = "10001"
 
-PR:append = ".6"
+PR:append = ".9"
 
 # Theme and modules come with every installation: the boxes install no
 # recommended packages (no_install_recommends in opkg.conf).
@@ -12,7 +12,8 @@ RDEPENDS:${PN}:append = " packagegroup-tuxbox-webmin-minimal"
 # Neutrino's package manager installs a plugin that a package recommends and
 # that depends on it together with that package. The plugin's recipe is in
 # the neutrino layer.
-RRECOMMENDS:${PN}:append = " ${@bb.utils.contains('DISTRO_FEATURES', 'systemd', bb.utils.contains('BBFILE_COLLECTIONS', 'neutrino', 'webmin-setup', '', d), '', d)}"
+WEBMIN_NEUTRINO_PLUGIN = "${@bb.utils.contains('DISTRO_FEATURES', 'systemd', bb.utils.contains('BBFILE_COLLECTIONS', 'neutrino', 'webmin-setup', '', d), '', d)}"
+RRECOMMENDS:${PN}:append = " ${WEBMIN_NEUTRINO_PLUGIN}"
 
 # Neutrino's package manager offers removal only for packages of the
 # sections neutrino-plugin and optional.
@@ -25,9 +26,14 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 # N_ICONS_DIR for the boot image the login background links to.
 require recipes-neutrino/neutrino/neutrino-common-vars.inc
 
-SRC_URI:append = " file://neutrino-logo.png"
+SRC_URI:append = " file://neutrino-logo.png file://webmin-setup-companion"
 
 do_install:append() {
+	if [ -n "${WEBMIN_NEUTRINO_PLUGIN}" ]; then
+		install -D -m 0755 ${WORKDIR}/webmin-setup-companion \
+			${D}${WEBMIN_COMPANION}
+	fi
+
 	if [ -f ${D}${sysconfdir}/webmin/miniserv.conf ]; then
 		sed -i -e "s/^port=.*/port=${WEBMIN_PORT}/" \
 			${D}${sysconfdir}/webmin/miniserv.conf
@@ -72,4 +78,55 @@ do_install:append() {
 	# only turns the background off - the theme tests the file for -r.
 	ln -sf ${N_ICONS_DIR}/start.jpg \
 		${D}${sysconfdir}/webmin/authentic-theme/background_content.png
+}
+
+# opkg installs no recommended package, so a plain "opkg install webmin"
+# leaves the plugin out, and "opkg remove --force-depends webmin", which opkg
+# suggests while the plugin depends on webmin, leaves the plugin behind.
+# webmin-setup-companion follows up in a runtime systemd unit once the opkg
+# run has ended: it installs the plugin after a fresh installation (preinst
+# "install", not "upgrade") and removes it after a removal (postrm "remove").
+# Upgrades leave a removed plugin removed. When Neutrino's package manager has
+# already handled the plugin, the unit finds nothing to do. These parts come
+# first in each script, so their "#!/bin/sh" line is its shebang.
+WEBMIN_COMPANION = "${libexecdir}/webmin-setup-companion"
+
+pkg_preinst:${PN}:append() {
+#!/bin/sh
+	if [ -z "$D" ] && [ "$1" = install ] && [ -d /run/systemd/system ]; then
+		touch /run/webmin-setup-install.pending || true
+	fi
+}
+
+pkg_postinst:${PN}:append() {
+#!/bin/sh
+	if [ -z "$D" ] && [ -e /run/webmin-setup-install.pending ]; then
+		rm -f /run/webmin-setup-install.pending
+		if [ -x ${WEBMIN_COMPANION} ]; then
+			${WEBMIN_COMPANION} queue install || true
+		fi
+	fi
+}
+
+# prerm runs while opkg holds its lock, so stopping the units here never cuts
+# into an opkg run of theirs. opkg deletes the package's files before postrm:
+# prerm keeps a copy in /run.
+pkg_prerm:${PN}:append() {
+#!/bin/sh
+	if [ -z "$D" ] && [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+		systemctl stop webmin-setup-install.service \
+			webmin-setup-remove.service >/dev/null 2>&1 || true
+		if [ -x ${WEBMIN_COMPANION} ]; then
+			cp ${WEBMIN_COMPANION} /run/webmin-setup-companion.new &&
+				mv -f /run/webmin-setup-companion.new \
+					/run/webmin-setup-companion || true
+		fi
+	fi
+}
+
+pkg_postrm:${PN}:append() {
+#!/bin/sh
+	if [ -z "$D" ] && [ "$1" = remove ] && [ -x /run/webmin-setup-companion ]; then
+		/run/webmin-setup-companion queue remove || true
+	fi
 }
