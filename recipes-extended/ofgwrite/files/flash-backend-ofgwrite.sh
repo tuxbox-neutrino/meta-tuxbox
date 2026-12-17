@@ -402,10 +402,11 @@ build_inject_args() {
 	# Only the backup and the restore marker go into the target. The target
 	# image brings its own restore hook, wired into its own init system, so
 	# this flash does not depend on how the target starts its services.
+	# Callers take stdout as the argument list; messages go to stderr.
 	inject_args=""
 	if [ "${INJECT_BACKUP_TO_TARGET}" != "1" ]; then
 		if [ -n "${ACTIVE_SLOT_BACKUP_FILE}" ] && [ -f "${ACTIVE_SLOT_BACKUP_FILE}" ]; then
-			log "target backup injection disabled for this flash"
+			log "target backup injection disabled for this flash" >&2
 		fi
 		printf '%s\n' "${inject_args}"
 		return 0
