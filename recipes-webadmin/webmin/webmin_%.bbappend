@@ -1,7 +1,7 @@
 WEBMIN_PORT ?= "10000"
 WEBMIN_PORT:qemux86-64 = "10001"
 
-PR:append = ".11"
+PR:append = ".12"
 
 # Theme and modules come with every installation: the boxes install no
 # recommended packages (no_install_recommends in opkg.conf).
@@ -101,6 +101,9 @@ pkg_preinst:${PN}:append() {
 	if [ -z "$D" ] && [ "$1" = install ] && [ -d /run/systemd/system ]; then
 		touch /run/webmin-setup-install.pending || true
 	fi
+	if [ -z "$D" ] && [ "$1" = install ]; then
+		rm -f /run/webmin-upgrade.state
+	fi
 }
 
 pkg_postinst:${PN}:append() {
@@ -127,7 +130,40 @@ pkg_prerm:${PN}:append() {
 					/run/webmin-setup-companion || true
 		fi
 	fi
+	if [ -z "$D" ] && [ "$1" = upgrade ] && [ -d /run/systemd/system ]; then
+		state=
+		systemctl -q is-active webmin.service && state="$state active"
+		systemctl -q is-enabled webmin.service && state="$state enabled"
+		echo "$state" > /run/webmin-upgrade.state || true
+	fi
 }
+
+# On an upgrade the systemd.bbclass part of prerm stops and disables
+# webmin.service, and that of postinst presets it to disabled
+# (SYSTEMD_AUTO_ENABLE). prerm notes above whether the service ran and was
+# enabled, and this part, put after the systemd one, restores both. preinst
+# drops a note that an aborted upgrade left behind before a fresh install.
+# opkg runs the prerm of the package being replaced, so an upgrade from a
+# version without this note still leaves the service stopped and disabled.
+webmin_restore_state() {
+	if [ -z "$D" ] && [ -e /run/webmin-upgrade.state ]; then
+		state=$(cat /run/webmin-upgrade.state)
+		rm -f /run/webmin-upgrade.state
+		case "$state" in
+		*enabled*) systemctl enable webmin.service || true ;;
+		esac
+		case "$state" in
+		*active*) systemctl --no-block restart webmin.service || true ;;
+		esac
+	fi
+}
+
+python webmin_add_restore_state() {
+    var = 'pkg_postinst:%s' % d.getVar('PN')
+    postinst = d.getVar(var) or '#!/bin/sh\n'
+    d.setVar(var, postinst + d.getVar('webmin_restore_state'))
+}
+PACKAGESPLITFUNCS:append = " webmin_add_restore_state"
 
 pkg_postrm:${PN}:append() {
 #!/bin/sh
