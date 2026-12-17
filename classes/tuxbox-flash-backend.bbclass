@@ -24,7 +24,13 @@ TUXBOX_FLASH_SLOT_KERNEL_LABEL_PREFIX ?= "linuxkernel"
 TUXBOX_FLASH_SLOT_ROOTFS_LABEL_PREFIX ?= "linuxrootfs"
 TUXBOX_FLASH_SLOT_ROOTFS_SHARED_LABEL ?= "userdata"
 TUXBOX_FLASH_ACTIVE_SLOT_SOURCE ?= "cmdline-rootsubdir"
-TUXBOX_FLASH_ARCHIVE_NAME_PREFIXES ?= "tuxbox-image=${MACHINE};Tuxbox-OS=${MACHINEBUILD}"
+# <prefix>=<token> pairs, separated by ";", that Neutrino accepts in the
+# imageversion file of an image archive before it restores settings into the
+# flashed slot; the token must appear as a word of its own. tuxbox-image is the
+# deploy IMAGE_NAME, ${DISTRO} the IMAGE_VER_STRING form that brand layers write
+# into the archive (conf/distro/tuxbox.conf), Tuxbox-OS the same string in
+# images built while it used DISTRO_NAME.
+TUXBOX_FLASH_ARCHIVE_NAME_PREFIXES ?= "tuxbox-image=${MACHINE};${DISTRO}=${MACHINEBUILD};Tuxbox-OS=${MACHINEBUILD}"
 
 TUXBOX_FLASH_USES_OFGWRITE = "${@'1' if (d.getVar('TUXBOX_FLASH_BACKEND') or '').strip() == 'ofgwrite' else '0'}"
 
