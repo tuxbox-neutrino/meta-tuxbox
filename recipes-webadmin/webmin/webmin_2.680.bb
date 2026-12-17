@@ -3,7 +3,7 @@ HOMEPAGE = "https://webmin.com/"
 LICENSE = "BSD-3-Clause"
 LIC_FILES_CHKSUM = "file://LICENCE;md5=0a6446108c96d0819d21e40b48109507"
 
-PR = "r6"
+PR = "r7"
 
 SRC_URI = "https://github.com/webmin/webmin/releases/download/${PV}/webmin-${PV}.tar.gz \
            file://setup.sh \
@@ -133,6 +133,15 @@ do_install() {
         sed -i -e '/^theme=/d' ${D}${sysconfdir}/webmin/config
         echo "theme=authentic-theme" >> ${D}${sysconfdir}/webmin/config
     fi
+    # The theme writes its error pages into miniserv.conf when it first
+    # shows the login page. Ship them, so that the file stays as packaged
+    # and takes later updates.
+    if [ -f ${D}${sysconfdir}/webmin/miniserv.conf ]; then
+        sed -i -e '/^error_handler_40[134]=/d' \
+            ${D}${sysconfdir}/webmin/miniserv.conf
+        printf 'error_handler_%s=%s.cgi\n' 401 401 403 403 404 404 \
+            >> ${D}${sysconfdir}/webmin/miniserv.conf
+    fi
 }
 
 INITSCRIPT_NAME = "webmin"
@@ -140,6 +149,15 @@ INITSCRIPT_PARAMS = "start 99 5 3 2 . stop 10 0 1 6 ."
 
 SYSTEMD_SERVICE:${PN} = "webmin.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "disable"
+
+# What the user sets in Webmin: logins and passwords, miniserv (port,
+# allowed hosts, SSL), the global and the module configuration. On an
+# update opkg keeps a changed file and puts the packaged one next to it as
+# <file>-opkg.
+CONFFILES:${PN} = "${sysconfdir}/webmin/miniserv.conf \
+    ${sysconfdir}/webmin/miniserv.users ${sysconfdir}/webmin/config \
+    ${sysconfdir}/webmin/webmin.acl ${sysconfdir}/webmin/*/config \
+"
 
 # The Perl modules that miniserv, the web libraries and vendor_perl load,
 # including the ones they try inside eval (gzip, session database, syslog).

@@ -80,6 +80,11 @@ do_install:append() {
 		${D}${sysconfdir}/webmin/authentic-theme/background_content.png
 }
 
+# The theme settings replace the two logos with an uploaded file.
+CONFFILES:${PN} += "${sysconfdir}/webmin/authentic-theme/logo.png \
+	${sysconfdir}/webmin/authentic-theme/logo_welcome.png \
+"
+
 # opkg installs no recommended package, so a plain "opkg install webmin"
 # leaves the plugin out, and "opkg remove --force-depends webmin", which opkg
 # suggests while the plugin depends on webmin, leaves the plugin behind.
