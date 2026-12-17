@@ -3,7 +3,7 @@ HOMEPAGE = "https://webmin.com/"
 LICENSE = "BSD-3-Clause"
 LIC_FILES_CHKSUM = "file://LICENCE;md5=0a6446108c96d0819d21e40b48109507"
 
-PR = "r7"
+PR = "r8"
 
 SRC_URI = "https://github.com/webmin/webmin/releases/download/${PV}/webmin-${PV}.tar.gz \
            file://setup.sh \
@@ -116,18 +116,6 @@ do_install() {
     # Ensure correct PERLLIB path
     sed -i -e 's#${D}##g' ${D}${sysconfdir}/webmin/start
 
-    # WebminCore and web-lib rely on relative do() calls. Ensure a stable
-    # working directory for miniserv and keep include paths Perl>=5.26-safe.
-    sed -i -e '/^export PERLLIB/a cd ${libexecdir}/webmin' \
-        ${D}${sysconfdir}/webmin/start
-    sed -i \
-        -e 's#do "web-lib.pl";#do "./web-lib.pl";#' \
-        -e 's#do "ui-lib.pl";#do "./ui-lib.pl";#' \
-        ${D}${libexecdir}/webmin/WebminCore.pm
-    sed -i \
-        -e "s#'../web-lib-funcs.pl'#'./web-lib-funcs.pl'#g" \
-        -e "s#'web-lib-funcs.pl'#'./web-lib-funcs.pl'#g" \
-        ${D}${libexecdir}/webmin/web-lib.pl
     # Prefer the modern authentic theme by default.
     if [ -f ${D}${sysconfdir}/webmin/config ]; then
         sed -i -e '/^theme=/d' ${D}${sysconfdir}/webmin/config
@@ -192,6 +180,15 @@ RDEPENDS:${PN} += "perl \
 # Scheduled Webmin functions: miniserv runs them through webmincron.pl, and
 # the time, system-status and webmin modules load webmincron.
 RDEPENDS:${PN} += "${PN}-module-webmincron"
+
+# The command line tools in bin/, which changepass.pl calls, read their
+# options with Getopt::Long, print their help with Pod::Usage, which loads
+# its formatter Pod::Text::Color inside eval, and colour their output with
+# Term::ANSIColor. With md5pass=1 they hash a password with acl/md5-lib.pl.
+RDEPENDS:${PN} += "perl-module-getopt-long perl-module-pod-usage \
+    perl-module-pod-text perl-module-pod-text-color \
+    perl-module-term-ansicolor ${PN}-module-acl \
+"
 
 PACKAGES_DYNAMIC += "webmin-module-* webmin-theme-*"
 RRECOMMENDS:${PN} += "webmin-module-system-status"
