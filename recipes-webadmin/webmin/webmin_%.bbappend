@@ -1,7 +1,7 @@
 WEBMIN_PORT ?= "10000"
 WEBMIN_PORT:qemux86-64 = "10001"
 
-PR:append = ".9"
+PR:append = ".10"
 
 # Theme and modules come with every installation: the boxes install no
 # recommended packages (no_install_recommends in opkg.conf).

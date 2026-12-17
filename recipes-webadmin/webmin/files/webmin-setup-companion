@@ -4,10 +4,14 @@
 # installation and "queue remove" after a removal: that runs this script again
 # as a runtime systemd unit, outside the opkg run, in mode "install" or
 # "remove". opkg writes its status after all maintainer scripts and releases
-# its lock last, so the unit waits for the status and tries again while the
-# lock is taken. webmin's prerm stops both units while its opkg run holds the
-# lock, and each queue stops the unit of the other mode, so a unit never acts
-# on a webmin that was removed or installed again after it was queued.
+# its lock last. Any opkg call takes that lock, and one in the middle of the
+# next opkg run makes that run fail, such as the opkg-autoremove that
+# Neutrino's package manager runs right after a removal. So the unit waits
+# until no opkg runs, reads opkg's status file itself and calls opkg only to
+# install or remove the plugin, trying again while the lock is taken.
+# webmin's prerm stops both units while its opkg run holds the lock, and each
+# queue stops the unit of the other mode, so a unit never acts on a webmin
+# that was removed or installed again after it was queued.
 
 plugin=webmin-setup
 tries=300
@@ -59,30 +63,64 @@ if [ "$0" = /run/webmin-setup-companion ]; then
 	trap 'rm -f /run/webmin-setup-companion; trap - EXIT TERM; kill -TERM $$' TERM
 fi
 
-# opkg rewrites its status file in place, so a read during that write can miss
-# a package: a miss only delays the next try.
+opkg_option() {
+	awk -v k="$1" '$1 == "option" && $2 == k { print $3; exit }' \
+		/etc/opkg/opkg.conf 2>/dev/null
+}
+lock=$(opkg_option lock_file)
+lock=${lock:-/run/opkg.lock}
+status=$(opkg_option status_file)
+status=${status:-/var/lib/opkg/status}
+
+# A running opkg holds its lock file and removes it when done. A file left
+# by an opkg that died counts no more once no opkg process is left.
+opkg_runs() {
+	[ -e "$lock" ] && pidof opkg >/dev/null 2>&1
+}
+
+# opkg rewrites its status file in place: read it only while no opkg runs.
 installed() {
-	opkg status "$1" 2>/dev/null | grep -q '^Status: .* installed$'
+	awk -v p="$1" '$1 == "Package:" { n = $2 }
+		$1 == "Status:" && n == p && $NF == "installed" { f = 1 }
+		END { exit !f }' "$status"
 }
 
 while [ "$tries" -gt 0 ]; do
 	tries=$((tries - 1))
 	sleep 2
+	opkg_runs && continue
+	webmin=no
+	installed webmin && webmin=yes
+	has_plugin=no
+	installed "$plugin" && has_plugin=yes
+	# an opkg run began during the read
+	opkg_runs && continue
 	if [ "$mode" = install ]; then
-		# not yet written by the opkg run
-		installed webmin || continue
-		installed "$plugin" && exit 0
+		if [ "$webmin" = no ]; then
+			echo "webmin is not installed: $plugin not installed"
+			exit 0
+		fi
+		if [ "$has_plugin" = yes ]; then
+			echo "$plugin is installed"
+			exit 0
+		fi
 		out=$(opkg install "$plugin" 2>&1)
 		rc=$?
 	else
-		# not yet written by the opkg run
-		installed webmin && continue
+		if [ "$webmin" = yes ]; then
+			echo "webmin is installed: $plugin kept"
+			exit 0
+		fi
+		if [ "$has_plugin" = no ]; then
+			echo "$plugin is not installed"
+			exit 0
+		fi
 		out=$(opkg remove "$plugin" 2>&1)
 		rc=$?
 		case "$out" in
 		*"is depended upon by packages"*)
 			# webmin itself is listed, as it recommends the plugin:
-			# webmin is installed after all
+			# webmin was installed again since the read
 			if printf '%s\n' "$out" | grep -q "${tab}webmin\$"; then
 				continue
 			fi
@@ -109,12 +147,8 @@ while [ "$tries" -gt 0 ]; do
 done
 
 if [ "$mode" = install ]; then
-	echo "webmin is not installed or opkg stayed busy: $plugin not installed" >&2
-	exit 1
+	echo "opkg stayed busy: $plugin not installed" >&2
+else
+	echo "opkg stayed busy: $plugin not removed" >&2
 fi
-if installed webmin; then
-	echo "webmin is installed: $plugin kept"
-	exit 0
-fi
-echo "opkg stayed busy: $plugin not removed" >&2
 exit 1
