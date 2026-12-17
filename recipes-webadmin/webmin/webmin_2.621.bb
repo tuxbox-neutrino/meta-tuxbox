@@ -138,17 +138,41 @@ INITSCRIPT_PARAMS = "start 99 5 3 2 . stop 10 0 1 6 ."
 SYSTEMD_SERVICE:${PN} = "webmin.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "disable"
 
-# FIXME: some of this should be figured out automatically
-RDEPENDS:${PN} += "perl perl-module-socket perl-module-exporter perl-module-exporter-heavy perl-module-carp perl-module-strict"
-RDEPENDS:${PN} += "perl-module-warnings perl-module-xsloader perl-module-posix perl-module-autoloader"
-RDEPENDS:${PN} += "perl-module-fcntl perl-module-tie-hash perl-module-vars perl-module-time-local perl-module-config perl-module-constant"
-RDEPENDS:${PN} += "perl-module-file-glob perl-module-file-copy perl-module-sdbm-file perl-module-feature"
-RDEPENDS:${PN} += "perl-module-lib perl-module-io-handle"
+# The Perl modules that miniserv, the web libraries and vendor_perl load,
+# including the ones they try inside eval (gzip, session database, syslog).
+# Every one is a hard dependency: the boxes install no recommended packages,
+# so perl-modules, which only recommends the modules, brings none of them.
+# Encode loads Encode::Encoding through "use parent", which the dependencies
+# generated for perl's own packages do not cover.
+RDEPENDS:${PN} += "perl \
+    perl-module-autoloader perl-module-b perl-module-base \
+    perl-module-bytes perl-module-carp perl-module-compress-zlib \
+    perl-module-config perl-module-constant perl-module-cwd \
+    perl-module-data-dumper perl-module-digest-md5 perl-module-digest-sha \
+    perl-module-encode perl-module-encode-encoding perl-module-exporter \
+    perl-module-exporter-heavy perl-module-fcntl perl-module-feature \
+    perl-module-file-basename perl-module-file-copy perl-module-file-find \
+    perl-module-file-glob perl-module-file-spec perl-module-file-spec-unix \
+    perl-module-io-handle perl-module-io-select perl-module-io-socket-inet \
+    perl-module-json-pp perl-module-json-pp-boolean perl-module-lib \
+    perl-module-list-util perl-module-math-bigfloat \
+    perl-module-math-bigint perl-module-mime-base64 perl-module-ndbm-file \
+    perl-module-overload perl-module-posix perl-module-re \
+    perl-module-scalar-util perl-module-sdbm-file perl-module-socket \
+    perl-module-strict perl-module-symbol perl-module-sys-hostname \
+    perl-module-sys-syslog perl-module-tie-hash perl-module-time-hires \
+    perl-module-time-local perl-module-time-seconds perl-module-utf8 \
+    perl-module-vars perl-module-warnings perl-module-xsloader \
+"
 
 PACKAGES_DYNAMIC += "webmin-module-* webmin-theme-*"
 RRECOMMENDS:${PN} += "webmin-module-system-status"
 RRECOMMENDS:${PN} += "webmin-theme-authentic-theme"
-RDEPENDS:webmin-theme-authentic-theme += "perl-modules"
+RDEPENDS:webmin-theme-authentic-theme += "perl-module-file-path"
+# File Manager opens files through an encoding layer and System Logs writes
+# into a scalar: both load PerlIO and the layer's module at run time.
+RDEPENDS:${PN}-module-filemin += "perl-module-perlio perl-module-perlio-encoding"
+RDEPENDS:${PN}-module-logviewer += "perl-module-perlio perl-module-perlio-scalar"
 
 PACKAGES += "${PN}-module-proc ${PN}-module-raid ${PN}-module-exports ${PN}-module-fdisk ${PN}-module-lvm"
 RDEPENDS:${PN}-module-proc = "procps"
