@@ -21,8 +21,6 @@ ACTIVE_SLOT_BACKUP_SRC_CONF="${FLASH_ACTIVE_SLOT_BACKUP_SRC_CONF:-/etc/neutrino/
 ACTIVE_SLOT_BACKUP_FILE=""
 ACTIVE_SLOT_BACKUP_MARKER=""
 BACKUP_BIN="${FLASH_BACKUP_BIN:-/usr/bin/backup.sh}"
-RESTORE_HELPER="${FLASH_RESTORE_HELPER:-/usr/libexec/tuxbox/tuxbox-flash-restore.sh}"
-RESTORE_SERVICE="${FLASH_RESTORE_SERVICE:-/lib/systemd/system/tuxbox-flash-restore.service}"
 STOP_NEUTRINO_BEFORE_FLASH="${FLASH_STOP_NEUTRINO_BEFORE_FLASH:-1}"
 ACTIVE_SLOT_SYSTEMD_UNIT_NAME="${FLASH_ACTIVE_SLOT_SYSTEMD_UNIT_NAME:-tuxbox-active-flash-ofgwrite.service}"
 TRACE_ENABLE="${FLASH_BACKEND_TRACE_ENABLE:-1}"
@@ -401,6 +399,9 @@ EOF
 }
 
 build_inject_args() {
+	# Only the backup and the restore marker go into the target. The target
+	# image brings its own restore hook, wired into its own init system, so
+	# this flash does not depend on how the target starts its services.
 	inject_args=""
 	if [ "${INJECT_BACKUP_TO_TARGET}" != "1" ]; then
 		if [ -n "${ACTIVE_SLOT_BACKUP_FILE}" ] && [ -f "${ACTIVE_SLOT_BACKUP_FILE}" ]; then
@@ -412,12 +413,6 @@ build_inject_args() {
 	if [ -n "${ACTIVE_SLOT_BACKUP_FILE}" ] && [ -f "${ACTIVE_SLOT_BACKUP_FILE}" ]; then
 		inject_args=" --inject-backup=${ACTIVE_SLOT_BACKUP_FILE}"
 		if [ -n "${ACTIVE_SLOT_BACKUP_MARKER}" ] && [ -f "${ACTIVE_SLOT_BACKUP_MARKER}" ]; then
-			if [ -f "${RESTORE_HELPER}" ]; then
-				inject_args="${inject_args} --inject-restore-helper=${RESTORE_HELPER}"
-			fi
-			if [ -f "${RESTORE_SERVICE}" ]; then
-				inject_args="${inject_args} --inject-restore-service=${RESTORE_SERVICE}"
-			fi
 			inject_args="${inject_args} --inject-marker=${ACTIVE_SLOT_BACKUP_MARKER}"
 		fi
 	fi
@@ -502,8 +497,8 @@ run_pre_flash_backup() {
 
 	# Write restore-pending marker JSON alongside tarball. ofgwrite
 	# --inject-marker copies it into ${new_rootfs}/etc/neutrino/
-	# flash-restore-pending.conf; a first-boot service (Schritt B)
-	# detects it and restores from /var/lib/neutrino-backups/.
+	# flash-restore-pending.conf; the restore hook of the target image
+	# detects it at first boot and restores from /var/lib/neutrino-backups/.
 	marker_file="${ACTIVE_SLOT_BACKUP_DIR}/${backup_name}.flash-restore-pending.json"
 	backup_bytes="$(wc -c <"${backup_file}" 2>/dev/null | awk '{print $1+0}')"
 	[ -n "${backup_bytes}" ] || backup_bytes=0
@@ -798,12 +793,21 @@ if [ -n "${FLASH_OFGWRITE_EXTRA_ARGS:-}" ]; then
 fi
 inject_args="$(build_inject_args)"
 
-if [ "${ofgwrite_force}" = "1" ]; then
-	trace "exec: ${OFGWRITE_BIN} ${extra_args}${inject_args} -f -m ${slot} ${image_dir}"
-	# shellcheck disable=SC2086
-	exec "${OFGWRITE_BIN}" ${extra_args} ${inject_args} -f -m "${slot}" "${image_dir}"
+# Without systemd the running slot is flashed from here as well.
+# ensure_not_active_slot() only lets TARGET_IS_ACTIVE_SLOT=1 through when
+# FLASH_ALLOW_ACTIVE_SLOT=1, and ofgwrite refuses the active slot unless
+# it gets --allow-active-slot.
+active_args=""
+if [ "${TARGET_IS_ACTIVE_SLOT}" = "1" ]; then
+	active_args=" --allow-active-slot"
 fi
 
-trace "exec: ${OFGWRITE_BIN} ${extra_args}${inject_args} -m ${slot} ${image_dir}"
+if [ "${ofgwrite_force}" = "1" ]; then
+	trace "exec: ${OFGWRITE_BIN} ${extra_args}${active_args}${inject_args} -f -m ${slot} ${image_dir}"
+	# shellcheck disable=SC2086
+	exec "${OFGWRITE_BIN}" ${extra_args} ${active_args} ${inject_args} -f -m "${slot}" "${image_dir}"
+fi
+
+trace "exec: ${OFGWRITE_BIN} ${extra_args}${active_args}${inject_args} -m ${slot} ${image_dir}"
 # shellcheck disable=SC2086
-exec "${OFGWRITE_BIN}" ${extra_args} ${inject_args} -m "${slot}" "${image_dir}"
+exec "${OFGWRITE_BIN}" ${extra_args} ${active_args} ${inject_args} -m "${slot}" "${image_dir}"

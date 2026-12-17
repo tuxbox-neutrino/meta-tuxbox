@@ -167,4 +167,4 @@ FILES:${PN}:append = " \
 SYSTEMD_SERVICE:${PN} = "tuxbox-flash-restore.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "enable"
 
-PR:append = ".19"
+PR:append = ".20"
