@@ -3,7 +3,7 @@ HOMEPAGE = "https://webmin.com/"
 LICENSE = "BSD-3-Clause"
 LIC_FILES_CHKSUM = "file://LICENCE;md5=0a6446108c96d0819d21e40b48109507"
 
-PR = "r5"
+PR = "r6"
 
 SRC_URI = "https://github.com/webmin/webmin/releases/download/${PV}/webmin-${PV}.tar.gz \
            file://setup.sh \
@@ -42,6 +42,11 @@ do_configure() {
     sed -i "s/killall -HUP rpc.nfsd && //" exports/config-generic-linux
     sed -i "s/netstd_nfs/nfsserver/g" exports/config-generic-linux
     sed -i "s/os_support=.*/os_support=generic-linux/" net/module.info
+    # net-lib.pl loads <os_type>-lib.pl. The Debian backend edits
+    # /etc/network/interfaces for ifupdown, which configures the boxes.
+    echo "do 'debian-linux-lib.pl';" > net/generic-linux-lib.pl
+    # Software Packages works with opkg through its ipkg backend.
+    sed -i "s/^os_support=/os_support=generic-linux /" software/module.info
 
     # Fix naming that causes problems at packaging time
     find . -name "*\**" | while read -r from
@@ -166,6 +171,10 @@ RDEPENDS:${PN} += "perl \
     perl-module-warnings perl-module-xsloader \
 "
 
+# Scheduled Webmin functions: miniserv runs them through webmincron.pl, and
+# the time, system-status and webmin modules load webmincron.
+RDEPENDS:${PN} += "${PN}-module-webmincron"
+
 PACKAGES_DYNAMIC += "webmin-module-* webmin-theme-*"
 RRECOMMENDS:${PN} += "webmin-module-system-status"
 RRECOMMENDS:${PN} += "webmin-theme-authentic-theme"
@@ -174,6 +183,10 @@ RDEPENDS:webmin-theme-authentic-theme += "perl-module-file-path"
 # into a scalar: both load PerlIO and the layer's module at run time.
 RDEPENDS:${PN}-module-filemin += "perl-module-perlio perl-module-perlio-encoding"
 RDEPENDS:${PN}-module-logviewer += "perl-module-perlio perl-module-perlio-scalar"
+# System Time asks the init module for chronyd and systemd-timesyncd, and
+# Scheduled Cron Jobs starts and stops crond through it.
+RDEPENDS:${PN}-module-time += "${PN}-module-init"
+RDEPENDS:${PN}-module-cron += "${PN}-module-init"
 
 PACKAGES += "${PN}-module-proc ${PN}-module-raid ${PN}-module-exports ${PN}-module-fdisk ${PN}-module-lvm"
 RDEPENDS:${PN}-module-proc = "procps"
