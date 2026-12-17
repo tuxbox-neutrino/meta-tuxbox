@@ -11,8 +11,8 @@ SRC_URI = "https://github.com/webmin/webmin/releases/download/${PV}/webmin-${PV}
            file://0001-fix-authentic-theme-harden-sysinfo-parsing.patch \
            "
 
-SRC_URI[md5sum] = "5b402ac8f00c0107128b2d0f21d779e9"
-SRC_URI[sha256sum] = "88381e8bcdd4733b215c114ca2158dc044892ea68dc0da4d235d88d2b1db4bb8"
+SRC_URI[md5sum] = "de4af3bdf9617516aa37df12793a0a24"
+SRC_URI[sha256sum] = "9a6bed457f73993c05306646faf3fc01809082696fa3d040e296e96bbc2c8a7e"
 
 UPSTREAM_CHECK_URI = "https://api.github.com/repos/webmin/webmin/releases/latest"
 UPSTREAM_CHECK_REGEX = "\"tag_name\": \"(?P<pver>[0-9]+(\.[0-9]+)+)\""
@@ -53,7 +53,7 @@ do_configure() {
     # Remove some other files we don't need
     find . -name "config-*" -a \! -name "config-generic-linux" -a \! -name "config-ALL-linux" -a \! -name "*.pl" -delete
     find . -regextype posix-extended -regex ".*/(openserver|aix|osf1|osf|openbsd|netbsd|freebsd|unixware|solaris|macos|irix|hpux|cygwin|windows)-lib\.pl" -delete
-    rm -f webmin-gentoo-init webmin-caldera-init webmin-debian-pam webmin-pam
+    rm -f webmin-gentoo-init webmin-openrc-init webmin-caldera-init webmin-debian-pam webmin-pam
 
     # Don't need these at runtime (and we have our own setup script)
     rm -f setup.sh
@@ -93,7 +93,6 @@ do_install() {
     export perl=perl
     export perl_runtime=${bindir}/perl
     export prefix=${D}
-    export tempdir=${S}/install_tmp
     export wadir=${libexecdir}/webmin
     export config_dir=${sysconfdir}/webmin
     export var_dir=${localstatedir}/webmin
@@ -107,7 +106,6 @@ do_install() {
     export ssl=0
     export atboot=1
     export no_pam=1
-    mkdir -p $tempdir
     ${S}/../setup.sh
 
     # Ensure correct PERLLIB path
@@ -149,20 +147,23 @@ RDEPENDS:${PN} += "perl \
     perl-module-bytes perl-module-carp perl-module-compress-zlib \
     perl-module-config perl-module-constant perl-module-cwd \
     perl-module-data-dumper perl-module-digest-md5 perl-module-digest-sha \
-    perl-module-encode perl-module-encode-encoding perl-module-exporter \
+    perl-module-encode perl-module-encode-encoding perl-module-errno \
+    perl-module-experimental perl-module-exporter \
     perl-module-exporter-heavy perl-module-fcntl perl-module-feature \
     perl-module-file-basename perl-module-file-copy perl-module-file-find \
     perl-module-file-glob perl-module-file-spec perl-module-file-spec-unix \
-    perl-module-io-handle perl-module-io-select perl-module-io-socket-inet \
-    perl-module-json-pp perl-module-json-pp-boolean perl-module-lib \
-    perl-module-list-util perl-module-math-bigfloat \
-    perl-module-math-bigint perl-module-mime-base64 perl-module-ndbm-file \
-    perl-module-overload perl-module-posix perl-module-re \
-    perl-module-scalar-util perl-module-sdbm-file perl-module-socket \
-    perl-module-strict perl-module-symbol perl-module-sys-hostname \
-    perl-module-sys-syslog perl-module-tie-hash perl-module-time-hires \
-    perl-module-time-local perl-module-time-seconds perl-module-utf8 \
-    perl-module-vars perl-module-warnings perl-module-xsloader \
+    perl-module-file-temp perl-module-findbin perl-module-integer \
+    perl-module-io-file perl-module-io-handle perl-module-io-select \
+    perl-module-io-socket-inet perl-module-json-pp \
+    perl-module-json-pp-boolean perl-module-lib perl-module-list-util \
+    perl-module-math-bigfloat perl-module-math-bigint \
+    perl-module-mime-base64 perl-module-ndbm-file perl-module-overload \
+    perl-module-posix perl-module-re perl-module-scalar-util \
+    perl-module-sdbm-file perl-module-socket perl-module-strict \
+    perl-module-symbol perl-module-sys-hostname perl-module-sys-syslog \
+    perl-module-tie-hash perl-module-time-hires perl-module-time-local \
+    perl-module-time-seconds perl-module-utf8 perl-module-vars \
+    perl-module-warnings perl-module-xsloader \
 "
 
 PACKAGES_DYNAMIC += "webmin-module-* webmin-theme-*"

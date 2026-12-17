@@ -98,30 +98,12 @@ chmod 600 $ufile
 echo "userfile=$config_dir_runtime/miniserv.users" >> $cfile
 
 kfile=$config_dir/miniserv.pem
-openssl version >/dev/null 2>&1
-if [ "$?" = "0" ]; then
-	# We can generate a new SSL key for this host
-	host=`hostname`
-	openssl req -newkey rsa:512 -x509 -nodes -out $tempdir/cert -keyout $tempdir/key -days 1825 >/dev/null 2>&1 <<EOF
-.
-.
-.
-Webmin Webserver on $host
-.
-*
-root@$host
-EOF
-	if [ "$?" = "0" ]; then
-		cat $tempdir/cert $tempdir/key >$kfile
-	fi
-	rm -f $tempdir/cert $tempdir/key
+# A key made here would end up in the package and be the same on every
+# box, so none is made. keyfile is set only when a key file exists.
+if [ -r $kfile ]; then
+	chmod 600 $kfile
+	echo "keyfile=$config_dir_runtime/miniserv.pem" >> $cfile
 fi
-if [ ! -r $kfile ]; then
-	# Fall back to the built-in key
-	cp "$wadir/miniserv.pem" $kfile
-fi
-chmod 600 $kfile
-echo "keyfile=$config_dir_runtime/miniserv.pem" >> $cfile
 
 chmod 600 $cfile
 echo "..done"
@@ -295,9 +277,11 @@ for m in $newmods; do
 done
 # Make miniserv config files non-world-readable
 for f in miniserv.conf miniserv.pem miniserv.users; do
-	chown -R root $config_dir/$f
-	chgrp -R bin $config_dir/$f
-	chmod -R og-rw $config_dir/$f
+	if [ -e "$config_dir/$f" ]; then
+		chown -R root $config_dir/$f
+		chgrp -R bin $config_dir/$f
+		chmod -R og-rw $config_dir/$f
+	fi
 done
 chmod +r $config_dir/version
 if [ "$nochown" = "" ]; then
