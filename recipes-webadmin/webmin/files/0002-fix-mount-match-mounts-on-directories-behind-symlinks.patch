@@ -1,0 +1,208 @@
+From 4708f19d731eedb91969bb6f07eaf0cae6e74541 Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Sat, 19 Dec 2026 02:26:26 +0100
+Subject: [PATCH] fix (mount): match mounts on directories reached through
+ symlinks
+
+The kernel lists a mount point with the symbolic links in its path
+resolved. An fstab entry whose directory leads through a symlink, such
+as /mnt/share where /mnt links to /media, is therefore never matched
+with its mount: the module lists the entry as not mounted and the mount
+as a second, temporary filesystem, and when the entry is unmounted or
+deleted it does not unmount it.
+
+When a mounted filesystem has no fstab entry on the same directory,
+match it with an entry for the same device whose directory leads there
+through symbolic links. Only the path up to the mount point is
+resolved, so that no mounted filesystem is accessed for it.
+
+Refuse to create an entry, to move one to another directory, or to
+save a mounted filesystem as an entry, when another entry or a mounted
+filesystem uses that directory, also under another path. Saving a
+mounted filesystem as an entry was not checked at all. systemd names
+its units after the resolved path, so it would skip one of two such
+entries.
+
+Upstream-Status: Pending
+
+Authored with AI assistance
+---
+ mount/lang/de        |  1 +
+ mount/lang/en        |  1 +
+ mount/linux-lib.pl   | 70 ++++++++++++++++++++++++++++++++++++++++++++
+ mount/save_mount.cgi | 33 +++++++++++++++++++++
+ 4 files changed, 105 insertions(+)
+
+diff --git a/mount/lang/de b/mount/lang/de
+index c87396b..2932515 100644
+--- a/mount/lang/de
++++ b/mount/lang/de
+@@ -70,6 +70,7 @@ save_ealready='$1' ist bereits gemountet
+ save_ealready2='$1' ist bereits zum Mounten zugewiesen
+ save_ealready3=Das Verzeichnis '$1' ist bereits gemountet
+ save_ealready4=Das Verzeichnis '$1' ist bereits zum Mounten zugewiesen
++save_esamedir=Das Verzeichnis '$1' ist dasselbe wie '$2', das bereits gemountet oder zum Mounten zugewiesen ist
+ save_emkdir=Fehler beim Erstellen des Verzeichnisses $1 : $2
+ save_eumount=Unmounten fehlgeschlagen : $1
+ save_emount=Mounten fehlgeschlagen : $1
+diff --git a/mount/lang/en b/mount/lang/en
+index 16ab6e7..3f6c472 100644
+--- a/mount/lang/en
++++ b/mount/lang/en
+@@ -71,6 +71,7 @@ save_ealready='$1' is already mounted
+ save_ealready2='$1' is already assigned to be mounted
+ save_ealready3=The directory '$1' is already mounted
+ save_ealready4=The directory '$1' is already assigned for mounting
++save_esamedir=The directory '$1' is the same as '$2', which is already mounted or assigned for mounting
+ save_emkdir=Failed to create directory $1 : $2
+ save_eumount=Unmount failed : $1
+ save_emount=Mount failed : $1
+diff --git a/mount/linux-lib.pl b/mount/linux-lib.pl
+index c06315e..fe8c0b3 100755
+--- a/mount/linux-lib.pl
++++ b/mount/linux-lib.pl
+@@ -440,6 +440,64 @@ if ($autofs_support) {
+ undef(@list_mounts_cache);
+ }
+ 
++# dir_used_elsewhere(directory, [mounted-directory])
++# Returns the directory of an fstab entry or of a mounted filesystem that is
++# the given directory reached through another path, or undef if there is none.
++# Filesystems mounted on the second directory given are not counted.
++sub dir_used_elsewhere
++{
++my ($dir, $own) = @_;
++my $cdir = &canonical_dir($dir);
++my @dirs = map { $_->[0] } &list_mounts();
++push(@dirs, grep { !defined($own) || $_ ne $own }
++		 map { $_->[0] } &list_mounted());
++foreach my $d (@dirs) {
++	next if ($d eq $dir || $d !~ /^\//);
++	return $d if (&canonical_dir($d) eq $cdir);
++	}
++return undef;
++}
++
++# canonical_dir(directory)
++# Returns a directory with the symbolic links on the path leading to it
++# resolved, as the kernel does for a mount point. Its last component is kept
++# as it is, since a filesystem may be mounted on it and looking at it would
++# then wait for that filesystem; so is the part of the path that does not
++# exist.
++sub canonical_dir
++{
++my ($dir) = @_;
++return $dir if ($dir !~ /^\//);
++my @todo = grep { $_ ne "" && $_ ne "." } split(/\/+/, $dir);
++my $last = pop(@todo);
++return "/" if (!defined($last));
++return $dir if ($last eq "..");
++my @done;
++my $links = 0;
++while(@todo) {
++	my $c = shift(@todo);
++	if ($c eq "..") {
++		pop(@done);
++		next;
++		}
++	my $path = join("/", "", @done, $c);
++	if (-l $path) {
++		my $target = readlink($path);
++		return $dir if (!defined($target) || ++$links > 32);
++		@done = ( ) if ($target =~ /^\//);
++		unshift(@todo, grep { $_ ne "" && $_ ne "." }
++				    split(/\/+/, $target));
++		}
++	elsif (-e $path) {
++		push(@done, $c);
++		}
++	else {
++		return join("/", "", @done, $c, @todo, $last);
++		}
++	}
++return join("/", "", @done, $last);
++}
++
+ 
+ # list_mounted([no-label])
+ # Return a list of all the currently mounted filesystems and swap files.
+@@ -526,6 +584,18 @@ while(<MTAB>) {
+ 			}
+ 		}
+ 
++	# check fstab for a mount of the same device on a directory whose
++	# path leads through a symlink, which the kernel lists resolved
++	if (!grep { $_->[0] eq $p[1] } @mounts) {
++		foreach $m (@mounts) {
++			if ($m->[1] eq $p[0] &&
++			    &canonical_dir($m->[0]) eq $p[1]) {
++				$p[1] = $m->[0];
++				last;
++				}
++			}
++		}
++
+ 	# check fstab for a mount on the same dir which is a symlink
+ 	# to the device
+ 	local @st = stat($p[0]);
+diff --git a/mount/save_mount.cgi b/mount/save_mount.cgi
+index aec0640..d945509 100755
+--- a/mount/save_mount.cgi
++++ b/mount/save_mount.cgi
+@@ -95,6 +95,20 @@ if (defined($in{old})) {
+ 		if (&get_mount($in{directory}, "*") != -1) {
+ 			&error(&text('save_ealready4', $in{'directory'}));
+ 			}
++		# The same place under another path counts as well, unless the
++		# entry only respells its own directory. A mounted filesystem
++		# saved as an entry is checked against every other use, but
++		# not against itself.
++		if (defined(&dir_used_elsewhere) &&
++		    (&canonical_dir($in{'directory'}) ne
++		     &canonical_dir($mold[0]) ||
++		     $msave && !$in{'oldmsave'}) &&
++		    ($other = &dir_used_elsewhere($in{'directory'},
++				$in{'oldmsave'} ? undef : $mold[0]))) {
++			&error(&text('save_esamedir',
++				     &html_escape($in{'directory'}),
++				     &html_escape($other)));
++			}
+ 		$changed = 1;
+ 
+ 		if (!(-d $in{directory})) {
+@@ -107,6 +121,19 @@ if (defined($in{old})) {
+ 			$made_dir = 1;
+ 			}
+ 		}
++	elsif ($in{type} ne "swap" && $msave && !$in{'oldmsave'}) {
++		# A mounted filesystem is saved under its own directory, which
++		# no other entry may use
++		if (&get_mount($in{directory}, "*") != -1) {
++			&error(&text('save_ealready4', $in{'directory'}));
++			}
++		if (defined(&dir_used_elsewhere) &&
++		    ($other = &dir_used_elsewhere($in{'directory'}))) {
++			&error(&text('save_esamedir',
++				     &html_escape($in{'directory'}),
++				     &html_escape($other)));
++			}
++		}
+ 
+ 	# Check for change in current mount status
+ 	if ($in{'oldmnow'} && $mmodes[3] == 1) {
+@@ -400,6 +427,12 @@ else {
+ 		if (&get_mount($in{directory}, "*") != -1) {
+ 			&error(&text('save_ealready3', $in{'directory'}));
+ 			}
++		if (defined(&dir_used_elsewhere) &&
++		    ($other = &dir_used_elsewhere($in{directory}))) {
++			&error(&text('save_esamedir',
++				     &html_escape($in{'directory'}),
++				     &html_escape($other)));
++			}
+ 		}
+ 
+ 	# Create the directory
+-- 
+2.47.3
+

@@ -3,13 +3,14 @@ HOMEPAGE = "https://webmin.com/"
 LICENSE = "BSD-3-Clause"
 LIC_FILES_CHKSUM = "file://LICENCE;md5=0a6446108c96d0819d21e40b48109507"
 
-PR = "r9"
+PR = "r10"
 
 SRC_URI = "https://github.com/webmin/webmin/releases/download/${PV}/webmin-${PV}.tar.gz \
            file://setup.sh \
            file://webmin.service \
            file://0001-fix-authentic-theme-harden-sysinfo-parsing.patch \
            file://0001-fix-mount-enable-autofs-support-only-with-a-map-file.patch \
+           file://0002-fix-mount-match-mounts-on-directories-behind-symlinks.patch \
            "
 
 SRC_URI[md5sum] = "de4af3bdf9617516aa37df12793a0a24"
