@@ -35,7 +35,19 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 # checks that an HLS segment's extension fits the detected format: 0004 lets
 # the E-AC-3 demuxer claim .ec3 (packed E-AC-3 audio), 0005 lets the MP4
 # demuxer claim .m4v (fMP4 segments), both refused without it.
-SRC_URI:remove:tuxbox = "file://0004-hls-replace-key-uri.patch"
+#
+# oe-alliance's 0008 lets the HLS demuxer check only for the first packet
+# whether a rendition became wanted. A rendition that was not wanted then,
+# such as an audio track the player switches to during playback, gets no
+# further segment after the probe at the start, and the switched track
+# stays silent; one that is no longer wanted is still dropped at its next
+# segment. Without 0008 the demuxer starts receiving a newly wanted
+# rendition at the next packet and catches up to the current position, as
+# in upstream FFmpeg.
+SRC_URI:remove:tuxbox = " \
+	file://0004-hls-replace-key-uri.patch \
+	file://0008-recheck-discard-flags.patch \
+"
 SRC_URI:append:tuxbox = " \
 	file://ffmpeg-4.4.8/0001-hls-allow-replacing-part-of-the-AES-key-URI.patch \
 	file://ffmpeg-4.4.8/0002-avformat-mov-validate-the-per-sample-IV-size-before-.patch \
@@ -51,4 +63,5 @@ SRC_URI:append:tuxbox = " \
 # after the next reboot. Bumping PR is what actually ships the rebuilt
 # libraries. Do the same whenever a dependency changes its soname.
 # .3: FFmpeg 4.4.8 with the patches above.
-PR:append = ".3"
+# .4: without oe-alliance's 0008.
+PR:append = ".4"
