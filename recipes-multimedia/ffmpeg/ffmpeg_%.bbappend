@@ -39,7 +39,10 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 # section in front, when its byte stream starts again at a later segment:
 # after a seek, or when an audio rendition is selected again. The MP4
 # demuxer cannot follow such a jump; playback ended after a seek, and a
-# selected audio track stayed silent.
+# selected audio track stayed silent. 0007 lets a playlist that is needed
+# again, such as an audio rendition selected again, go on at the segment at
+# the current position; before, it read the segment it had requested before
+# it stopped in its place, and the sound started up to a segment late.
 #
 # oe-alliance's 0008 lets the HLS demuxer check only for the first packet
 # whether a rendition became wanted. A rendition that was not wanted then,
@@ -60,6 +63,7 @@ SRC_URI:append:tuxbox = " \
 	file://ffmpeg-4.4.8/0004-avformat-allow-.ec3-as-extension-for-raw-E-AC-3-stre.patch \
 	file://ffmpeg-4.4.8/0005-avformat-mov-add-m4v-to-allowed-extensions.patch \
 	file://ffmpeg-4.4.8/0006-avformat-hls-restart-the-fMP4-subdemuxer-when-its-st.patch \
+	file://ffmpeg-4.4.8/0007-avformat-hls-start-a-playlist-that-is-needed-again-a.patch \
 "
 
 # .2: libbluray moved its soname from .so.3 to .so.4. libavformat58 is the
@@ -71,4 +75,5 @@ SRC_URI:append:tuxbox = " \
 # .3: FFmpeg 4.4.8 with the patches above.
 # .4: without oe-alliance's 0008.
 # .5: with 0006.
-PR:append = ".5"
+# .6: with 0007.
+PR:append = ".6"

@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Fri, 18 Dec 2026 22:40:03 +0100
+Subject: [PATCH 7/7] avformat/hls: start a playlist that is needed again at its
+ new segment
+
+A playlist stops being read at a segment boundary once none of its
+streams is wanted any more (read_data()). With http_multiple, the
+default for HTTP/1.1 servers, the next segment has been requested by
+then, and a persistent connection may be kept as well. When the
+playlist is needed again (an audio rendition selected again),
+recheck_discard_flags() selects the segment at the current position,
+but read_data() takes the segment requested long before as if it were
+that one. Its packets are dropped as too old while catching up, and the
+segment at the current position is skipped: the sound of the rendition
+starts only with the segment after it.
+
+Close both before the playlist goes on, as a seek does.
+
+With two audio renditions in fMP4 segments of 4 s, the first one
+selected, switched to the second at 10 s and back at 30 s, the second
+one started at 12.1 s and the first one came back at 32.1 s; with this
+change they start at 9.9 s and 29.9 s. With MPEG-TS segments the switch
+back was late the same way.
+
+Upstream-Status: Pending
+
+Authored with AI assistance
+---
+ libavformat/hls.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 01b15e5..22c7fd2 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -2265,6 +2265,13 @@ static int recheck_discard_flags(AVFormatContext *s, int first)
+             changed = 1;
+             pls->cur_seq_no = select_cur_seq_no(c, pls);
+             pls->pb.eof_reached = 0;
++            /* The playlist goes on at another segment: a connection kept
++             * from where it stopped, or the segment after that one, already
++             * requested, must not be read as if it carried this one. */
++            ff_format_io_close(pls->parent, &pls->input);
++            pls->input_read_done = 0;
++            ff_format_io_close(pls->parent, &pls->input_next);
++            pls->input_next_requested = 0;
+             /* A playlist with an init section (EXT-X-MAP, which fragmented
+              * MP4 needs) gets its subdemuxer started afresh, with the init
+              * section in front: the mov demuxer of fragmented MP4 keeps the
+-- 
+2.47.3
+
