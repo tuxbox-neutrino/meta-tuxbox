@@ -1,0 +1,212 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Fri, 18 Dec 2026 13:30:00 +0100
+Subject: [PATCH 6/7] avformat/hls: restart the fMP4 subdemuxer when its stream
+ starts again
+
+The hls demuxer feeds each playlist to its subdemuxer as one byte stream.
+After a seek, and when a playlist is needed again (another audio
+rendition selected), that stream starts again at a later segment. The
+mpegts demuxer follows that; the mov demuxer of fragmented MP4
+(EXT-X-MAP) does not: it keeps its sample index and the byte offsets of
+the fragments it has seen. A seeked fMP4 playlist then delivers no
+packet at all and playback ends, and a newly selected audio rendition
+downloads its segments without a single packet, so the picture runs on
+without sound. A player that switches the audio of a VOD stream with a
+seek ends playback on fMP4 streams for the same reason. Playlists
+without an init section, as usual with MPEG-TS segments, are not
+affected.
+
+Such a playlist now gets its subdemuxer opened afresh, with the format
+it was opened with and the init section in front of the next segment,
+before its next read. With the init section the playlist started
+with, the new subdemuxer has the same streams in the same order, so the
+main streams stay as they are. A playlist that is no longer needed in
+the meantime is not loaded again.
+
+If the restart fails (the init section cannot be fetched, for example),
+no half opened subdemuxer is left behind, nor the segment it began to
+read: pls->ctx stays NULL, the error is returned, and the next read or
+seek tries again with the remembered format, from the init section on.
+Such a playlist is judged by the discard flags of its streams, so
+switching away from it stops the retries. A live playlist whose last
+reload listed no segment is opened under its own url, which only names
+the input.
+
+Upstream-Status: Inappropriate [4.4 only]
+
+Authored with AI assistance
+---
+ libavformat/hls.c | 118 ++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 114 insertions(+), 4 deletions(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 6db347f..01b15e5 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -125,6 +125,12 @@ struct playlist {
+ 
+     /* Currently active Media Initialization Section */
+     struct segment *cur_init_section;
++    /* The byte stream of this playlist starts again (seek, or the playlist
++     * is needed again): open its subdemuxer afresh before the next read.
++     * A failed restart leaves ctx NULL and is tried again at the next read
++     * or seek, with the format kept here. */
++    int restart_subdemuxer;
++    ff_const59 AVInputFormat *restart_fmt;
+     uint8_t *init_sec_buf;
+     unsigned int init_sec_buf_size;
+     unsigned int init_sec_data_len;
+@@ -1479,8 +1485,9 @@ static int playlist_needed(struct playlist *pls)
+     int stream_needed = 0;
+     int first_st;
+ 
+-    /* If there is no context or streams yet, the playlist is needed */
+-    if (!pls->ctx || !pls->n_main_streams)
++    /* If there are no streams yet, the playlist is needed. A playlist whose
++     * subdemuxer a failed restart left closed is judged by its streams. */
++    if (!pls->n_main_streams)
+         return 1;
+ 
+     /* check if any of the streams in the playlist are needed */
+@@ -2169,6 +2176,75 @@ fail:
+     return ret;
+ }
+ 
++/* Open the subdemuxer of a playlist afresh, with the format it was opened
++ * with. The byte stream starts again with the init section of the next
++ * segment; with the init section the playlist started with, the new
++ * subdemuxer has the same streams in the same order, and the main streams
++ * stay as they are. */
++static void close_subdemuxer(struct playlist *pls)
++{
++    if (pls->ctx) {
++        pls->ctx->pb = NULL;
++        avformat_close_input(&pls->ctx);
++    }
++    av_freep(&pls->pb.buffer);
++    memset(&pls->pb, 0, sizeof(pls->pb));
++    pls->read_buffer = NULL;
++}
++
++static int restart_subdemuxer(AVFormatContext *s, struct playlist *pls)
++{
++    ff_const59 AVInputFormat *in_fmt;
++    int ret;
++
++    if (pls->ctx)
++        pls->restart_fmt = pls->ctx->iformat;
++    in_fmt = pls->restart_fmt;
++    close_subdemuxer(pls);
++    /* put the init section in front of the next segment */
++    pls->cur_init_section = NULL;
++
++    if (!(pls->ctx = avformat_alloc_context()))
++        return AVERROR(ENOMEM);
++    pls->read_buffer = av_malloc(INITIAL_BUFFER_SIZE);
++    if (!pls->read_buffer) {
++        ret = AVERROR(ENOMEM);
++        goto fail;
++    }
++    ffio_init_context(&pls->pb, pls->read_buffer, INITIAL_BUFFER_SIZE, 0, pls,
++                      read_data, NULL, NULL);
++    pls->ctx->probesize = s->probesize > 0 ? s->probesize : 1024 * 4;
++    pls->ctx->max_analyze_duration = s->max_analyze_duration > 0 ? s->max_analyze_duration : 4 * AV_TIME_BASE;
++    pls->ctx->interrupt_callback = s->interrupt_callback;
++    pls->ctx->pb       = &pls->pb;
++    pls->ctx->io_open  = nested_io_open;
++    pls->ctx->flags   |= s->flags & ~AVFMT_FLAG_CUSTOM_IO;
++
++    if ((ret = ff_copy_whiteblacklists(pls->ctx, s)) < 0)
++        goto fail;
++
++    /* the url only names the input; a live playlist can be empty for a while */
++    ret = avformat_open_input(&pls->ctx, pls->n_segments ? pls->segments[0]->url : pls->url,
++                              in_fmt, NULL);
++    if (ret < 0)
++        goto fail;
++    pls->has_noheader_flag = !!(pls->ctx->ctx_flags & AVFMTCTX_NOHEADER);
++    if ((ret = update_streams_from_subdemuxer(s, pls)) < 0)
++        goto fail;
++    return 0;
++
++fail:
++    /* no half opened subdemuxer, and no segment it began to read: the next
++     * read or seek starts again with the init section */
++    close_subdemuxer(pls);
++    ff_format_io_close(pls->parent, &pls->input);
++    pls->input_read_done = 0;
++    ff_format_io_close(pls->parent, &pls->input_next);
++    pls->input_next_requested = 0;
++    pls->cur_init_section = NULL;
++    return ret;
++}
++
+ static int recheck_discard_flags(AVFormatContext *s, int first)
+ {
+     HLSContext *c = s->priv_data;
+@@ -2189,6 +2265,14 @@ static int recheck_discard_flags(AVFormatContext *s, int first)
+             changed = 1;
+             pls->cur_seq_no = select_cur_seq_no(c, pls);
+             pls->pb.eof_reached = 0;
++            /* A playlist with an init section (EXT-X-MAP, which fragmented
++             * MP4 needs) gets its subdemuxer started afresh, with the init
++             * section in front: the mov demuxer of fragmented MP4 keeps the
++             * sample index and the byte offsets of the fragments it has
++             * seen, and fed this playlist again from a later segment it
++             * finds nothing it can use. */
++            if (pls->n_init_sections)
++                pls->restart_subdemuxer = 1;
+             if (c->cur_timestamp != AV_NOPTS_VALUE) {
+                 /* catch up */
+                 pls->seek_timestamp = c->cur_timestamp;
+@@ -2264,6 +2348,24 @@ static int hls_read_packet(AVFormatContext *s, AVPacket *pkt)
+         /* Make sure we've got one buffered packet from each open playlist
+          * stream */
+         if (pls->needed && !pls->pkt->data) {
++            if (pls->restart_subdemuxer && !playlist_needed(pls)) {
++                /* dropped while it was stopped: do not load it again */
++                pls->restart_subdemuxer = 0;
++                pls->needed = 0;
++                av_log(s, AV_LOG_INFO, "No longer receiving playlist %d\n", i);
++                continue;
++            }
++            if (pls->restart_subdemuxer || !pls->ctx) {
++                pls->restart_subdemuxer = 0;
++                av_log(s, AV_LOG_VERBOSE, "Restarting the demuxer of playlist %d at segment %"PRId64"\n",
++                       pls->index, pls->cur_seq_no);
++                if ((ret = restart_subdemuxer(s, pls)) < 0) {
++                    av_log(s, AV_LOG_ERROR, "Restarting the demuxer of playlist %d failed\n", pls->index);
++                    /* pls->ctx is NULL now: try again at the next read */
++                    pls->restart_subdemuxer = 1;
++                    return ret;
++                }
++            }
+             while (1) {
+                 int64_t ts_diff;
+                 AVRational tb;
+@@ -2447,11 +2549,19 @@ static int hls_read_seek(AVFormatContext *s, int stream_index,
+         pls->pb.buf_end = pls->pb.buf_ptr = pls->pb.buffer;
+         /* Reset the pos, to let the mpegts demuxer know we've seeked. */
+         pls->pb.pos = 0;
+-        /* Flush the packet queue of the subdemuxer. */
+-        ff_read_frame_flush(pls->ctx);
++        /* Flush the packet queue of the subdemuxer, if a failed restart
++         * did not leave it closed. */
++        if (pls->ctx)
++            ff_read_frame_flush(pls->ctx);
++        else
++            pls->restart_subdemuxer = 1;
+ 
+         pls->seek_timestamp = seek_timestamp;
+         pls->seek_flags = flags;
++        /* the subdemuxer of fragmented MP4 cannot follow a byte stream that
++         * starts again, see recheck_discard_flags() */
++        if (pls->n_init_sections)
++            pls->restart_subdemuxer = 1;
+ 
+         if (pls != seek_pls) {
+             /* set closest segment seq_no for playlists not handled above */
+-- 
+2.47.3
+

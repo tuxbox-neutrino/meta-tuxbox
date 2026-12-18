@@ -34,7 +34,12 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 # streams with SAMPLE-AES in MPEG-TS after a clear first segment). 4.4.8
 # checks that an HLS segment's extension fits the detected format: 0004 lets
 # the E-AC-3 demuxer claim .ec3 (packed E-AC-3 audio), 0005 lets the MP4
-# demuxer claim .m4v (fMP4 segments), both refused without it.
+# demuxer claim .m4v (fMP4 segments), both refused without it. 0006 opens
+# the subdemuxer of an fMP4 playlist (EXT-X-MAP) afresh, with the init
+# section in front, when its byte stream starts again at a later segment:
+# after a seek, or when an audio rendition is selected again. The MP4
+# demuxer cannot follow such a jump; playback ended after a seek, and a
+# selected audio track stayed silent.
 #
 # oe-alliance's 0008 lets the HLS demuxer check only for the first packet
 # whether a rendition became wanted. A rendition that was not wanted then,
@@ -54,6 +59,7 @@ SRC_URI:append:tuxbox = " \
 	file://ffmpeg-4.4.8/0003-avformat-hls-reset-input_read_done-only-after-a-segm.patch \
 	file://ffmpeg-4.4.8/0004-avformat-allow-.ec3-as-extension-for-raw-E-AC-3-stre.patch \
 	file://ffmpeg-4.4.8/0005-avformat-mov-add-m4v-to-allowed-extensions.patch \
+	file://ffmpeg-4.4.8/0006-avformat-hls-restart-the-fMP4-subdemuxer-when-its-st.patch \
 "
 
 # .2: libbluray moved its soname from .so.3 to .so.4. libavformat58 is the
@@ -64,4 +70,5 @@ SRC_URI:append:tuxbox = " \
 # libraries. Do the same whenever a dependency changes its soname.
 # .3: FFmpeg 4.4.8 with the patches above.
 # .4: without oe-alliance's 0008.
-PR:append = ".4"
+# .5: with 0006.
+PR:append = ".5"
