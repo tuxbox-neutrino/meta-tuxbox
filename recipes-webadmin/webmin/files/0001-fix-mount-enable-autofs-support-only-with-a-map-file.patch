@@ -1,0 +1,39 @@
+From 43957e11a8f593fa73a9235e2946404290049ab0 Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Fri, 18 Dec 2026 23:42:38 +0100
+Subject: [PATCH] fix (mount): enable autofs support only with a map file
+
+The module enables its autofs functions when the automount command
+exists. They read and rewrite the map file named by autofs_file in the
+module configuration, but config-generic-linux names none. On such a
+system, with autofs installed, change_mount and delete_mount end in
+"Unsupported file or mode >" after they have rewritten the fstab file,
+so editing or deleting any filesystem fails.
+
+Enable autofs support only when autofs_file is set.
+
+Upstream-Status: Pending
+
+Authored with AI assistance
+---
+ mount/linux-lib.pl | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/mount/linux-lib.pl b/mount/linux-lib.pl
+index 7082b04..c06315e 100755
+--- a/mount/linux-lib.pl
++++ b/mount/linux-lib.pl
+@@ -13,7 +13,9 @@ if (!$no_check_support) {
+ 		local $amd = &read_amd_conf();
+ 		$amd_support = $amd =~ /\[\s*global\s*\]/i ? 2 : 1;
+ 		}
+-	$autofs_support = &has_command("automount");
++	# The autofs functions read and rewrite the map file named in the module
++	# configuration, and have none to work on without it
++	$autofs_support = &has_command("automount") && $config{'autofs_file'};
+ 	if (&has_command("mount.cifs")) {
+ 		$cifs_support = 4;
+ 		}
+-- 
+2.47.3
+
