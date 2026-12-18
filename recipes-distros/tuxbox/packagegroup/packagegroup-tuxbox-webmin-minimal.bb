@@ -6,7 +6,7 @@
 
 DESCRIPTION = "Tuxbox-OS minimal Webmin theme and module set for STB devices"
 LICENSE = "MIT"
-PR = "r3"
+PR = "r4"
 
 inherit packagegroup
 
@@ -25,9 +25,6 @@ RDEPENDS:${PN} = " \
     webmin-module-useradmin \
     webmin-module-sshd \
     webmin-module-cron \
-"
-
-RRECOMMENDS:${PN} = " \
     webmin-module-init \
     webmin-module-status \
     webmin-module-package-updates \
