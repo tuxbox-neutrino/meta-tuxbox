@@ -1,0 +1,477 @@
+From 8ab3bb1b08af4acacd64302b2ee011af9ca79a84 Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Sat, 19 Dec 2026 02:27:32 +0100
+Subject: [PATCH] feat (mount): offer systemd automount for fstab entries
+
+On a system that systemd manages, an fstab entry with the option
+x-systemd.automount is mounted when its directory is first accessed,
+not at boot. A network share that cannot be reached at boot then does
+not hold up the boot, and is mounted once it is used. The options form
+has no field for it, and the module leaves the units that systemd
+generates from the fstab file stale until systemd is reloaded or the
+system restarted.
+
+Where systemd reads /etc/fstab:
+- the options common to most filesystems offer "Mount on first access
+  (systemd automount)?", which sets x-systemd.automount; the older
+  spelling comment=systemd.automount counts as well;
+- creating, changing or deleting an fstab entry reloads systemd and
+  makes the automount units on the directories involved follow the
+  file: a waiting trigger that no entry asks for any more is removed,
+  and the unit of an entry that asks for one is started if nothing is
+  mounted on its directory. systemd starts that unit at boot even when
+  the entry has noauto, so it is started then as well;
+- unmounting a filesystem does the same for its directory, so that a
+  trigger waits there again once the filesystem is gone;
+- mounting a filesystem directly, with or without the option, removes
+  a trigger that waits on its directory first, so that nothing but
+  that filesystem is mounted there. If the mount fails, the trigger
+  follows the unchanged fstab file again;
+- a failing systemctl command is reported as an error.
+
+A trigger is removed only while it waits, that is while nothing is
+mounted through it, and only if systemd generates its unit from the
+fstab file. The trigger of a unit with a unit file of its own is not
+removed, and a direct mount goes over it.
+
+On any system, saving a form is refused now when an fstab entry was
+mounted or unmounted since the form was opened, and when the entry's
+place in the list holds another directory or device than the form
+names; a form opened before this change names neither and is not
+checked for that.
+Mounting on a directory where a filesystem is mounted already is
+refused as well, as it hid that filesystem. With automount, systemd
+mounts a filesystem on first access without the module knowing, so
+the mount state changes often.
+
+A unit is named as systemd names it, after the path of its directory
+with the symbolic links leading to it resolved, escaped as
+systemd-escape --path does. Stopping a unit detaches everything
+mounted on its directory. An access in the moment between the check
+that the trigger waits and the stop can still mount a filesystem
+through it, which is then detached with it: the directory is left as
+asked for, but without the refusal umount gives for a filesystem in
+use.
+
+Upstream-Status: Pending
+
+Authored with AI assistance
+---
+ mount/edit_mount.cgi |   2 +
+ mount/lang/de        |   4 +
+ mount/lang/en        |   4 +
+ mount/linux-lib.pl   | 239 +++++++++++++++++++++++++++++++++++++++++++
+ mount/save_mount.cgi |  13 +++
+ 5 files changed, 262 insertions(+)
+
+diff --git a/mount/edit_mount.cgi b/mount/edit_mount.cgi
+index 174b132..ebd5c53 100755
+--- a/mount/edit_mount.cgi
++++ b/mount/edit_mount.cgi
+@@ -46,6 +46,8 @@ if (!$newm) {
+ 	print &ui_hidden("temp", $in{'temp'});
+ 	print &ui_hidden("oldmnow", $mnow);
+ 	print &ui_hidden("oldmsave", $msave);
++	print &ui_hidden("olddir", $minfo[0]);
++	print &ui_hidden("olddev", $minfo[1]);
+ 	}
+ print &ui_hidden("type", $type);
+ print &ui_table_start(&text('edit_header', &fstype_name($type)),
+diff --git a/mount/lang/de b/mount/lang/de
+index 2932515..0e2312f 100644
+--- a/mount/lang/de
++++ b/mount/lang/de
+@@ -71,6 +71,7 @@ save_ealready2='$1' ist bereits zum Mounten zugewiesen
+ save_ealready3=Das Verzeichnis '$1' ist bereits gemountet
+ save_ealready4=Das Verzeichnis '$1' ist bereits zum Mounten zugewiesen
+ save_esamedir=Das Verzeichnis '$1' ist dasselbe wie '$2', das bereits gemountet oder zum Mounten zugewiesen ist
++save_estate=Das Dateisystem wurde seit dem Öffnen dieses Formulars gemountet oder unmountet. Öffnen Sie es erneut, um den aktuellen Stand zu sehen.
+ save_emkdir=Fehler beim Erstellen des Verzeichnisses $1 : $2
+ save_eumount=Unmounten fehlgeschlagen : $1
+ save_emount=Mounten fehlgeschlagen : $1
+@@ -256,6 +257,8 @@ linux_eauto=Automount fehlgeschlagen : $1
+ linux_esmbconn=Fehler beim Verbinden mit dem Server
+ linux_ekillamd=Fehler beim Beenden von AMD
+ linux_ekillauto=Fehler beim Beenden von Automount
++linux_esystemctl=$1 ist fehlgeschlagen : $2
++linux_emounted=Auf $1 ist bereits ein Dateisystem gemountet
+ linux_nfshost=NFS-Hostname
+ linux_nfsdir=NFS-Verzeichnis
+ linux_map=Automounter-Karte
+@@ -373,6 +376,7 @@ linux_df=Reservierte Blöcke in Dateisystemgröße einbeziehen?
+ linux_noatime=Aktualisierung der letzten Zugriffszeiten vermeiden?
+ linux_netdev=Warten, bis Netzwerkschnittstellen hochgefahren sind?
+ linux_nofail=Weiterbooten, auch wenn Mount fehlschlägt?
++linux_automount=Erst beim ersten Zugriff einhängen (systemd-Automount)?
+ linux_ecname=Fehlender oder ungültiger NetBIOS-Clientname
+ linux_emname=Fehlender oder ungültiger Server-Hostname oder IP-Adresse
+ linux_bind=Originalverzeichnis
+diff --git a/mount/lang/en b/mount/lang/en
+index 3f6c472..fbe1579 100644
+--- a/mount/lang/en
++++ b/mount/lang/en
+@@ -72,6 +72,7 @@ save_ealready2='$1' is already assigned to be mounted
+ save_ealready3=The directory '$1' is already mounted
+ save_ealready4=The directory '$1' is already assigned for mounting
+ save_esamedir=The directory '$1' is the same as '$2', which is already mounted or assigned for mounting
++save_estate=The filesystem was mounted or unmounted since this form was opened. Open it again to see its current state.
+ save_emkdir=Failed to create directory $1 : $2
+ save_eumount=Unmount failed : $1
+ save_emount=Mount failed : $1
+@@ -259,6 +260,8 @@ linux_eauto=Automount failed : $1
+ linux_esmbconn=Failed to connect to server
+ linux_ekillamd=Failed to kill AMD
+ linux_ekillauto=Failed to kill automount
++linux_esystemctl=$1 failed : $2
++linux_emounted=A filesystem is already mounted on $1
+ linux_nfshost=NFS Hostname
+ linux_nfsdir=NFS Directory
+ linux_map=Automounter Map
+@@ -376,6 +379,7 @@ linux_df=Include reserved blocks in filesystem size?
+ linux_noatime=Avoid updating last access times?
+ linux_netdev=Wait until network interfaces are up?
+ linux_nofail=Continue boot even if mount fails?
++linux_automount=Mount on first access (systemd automount)?
+ linux_ecname=Missing or invalid client netbios name
+ linux_emname=Missing or invalid server hostname or IP address
+ linux_bind=Original Directory
+diff --git a/mount/linux-lib.pl b/mount/linux-lib.pl
+index fe8c0b3..b15d66f 100755
+--- a/mount/linux-lib.pl
++++ b/mount/linux-lib.pl
+@@ -236,6 +236,7 @@ else {
+ 	&print_tempfile(FSTAB, "\t"."0"."\t");
+ 	&print_tempfile(FSTAB, $_[4] eq "-" ? "0\n" : "$_[4]\n");
+ 	&close_tempfile(FSTAB);
++	&systemd_fstab_changed($_[0]);
+ 	}
+ undef(@list_mounts_cache);
+ }
+@@ -247,6 +248,7 @@ sub change_mount
+ {
+ local($i, @fstab, $line, $opts, $j, @amd);
+ $i = 0;
++my $old = (&list_mounts())[$_[0]];
+ 
+ # Update fstab file
+ open(FSTAB, "<".$config{fstab_file});
+@@ -342,6 +344,7 @@ if ($autofs_support) {
+ 		}
+ 	&close_tempfile(AUTO);
+ 	}
++&systemd_fstab_changed($old ? $old->[0] : undef, $_[1]);
+ undef(@list_mounts_cache);
+ }
+ 
+@@ -352,6 +355,7 @@ sub delete_mount
+ {
+ local($i, @fstab, $line, $opts, $j, @amd);
+ $i = 0;
++my $old = (&list_mounts())[$_[0]];
+ 
+ # Update fstab file
+ open(FSTAB, "<".$config{fstab_file});
+@@ -437,6 +441,7 @@ if ($autofs_support) {
+ 		}
+ 	&close_tempfile(AUTO);
+ 	}
++&systemd_fstab_changed($old ? $old->[0] : undef);
+ undef(@list_mounts_cache);
+ }
+ 
+@@ -498,6 +503,182 @@ while(@todo) {
+ return join("/", "", @done, $last);
+ }
+ 
++# systemd_reads_fstab()
++# Returns 1 if systemd manages the mounts, and so creates mount and automount
++# units from the fstab file that this module edits
++sub systemd_reads_fstab
++{
++return -d "/run/systemd/system" && $config{'fstab_file'} eq "/etc/fstab" ?
++	1 : 0;
++}
++
++# has_mount_option(options, name)
++# Returns 1 if a comma-separated list of mount options contains some option
++sub has_mount_option
++{
++my ($opts, $name) = @_;
++return 0 if ($opts eq "" || $opts eq "-");
++return (grep { $_ eq $name || /^\Q$name\E=/ } split(/,/, $opts)) ? 1 : 0;
++}
++
++# wants_automount(options)
++# Returns 1 if the options of an fstab entry make systemd create an automount
++# unit for it. systemd starts that unit at boot whether or not the entry has
++# the noauto option.
++sub wants_automount
++{
++my ($opts) = @_;
++return &has_mount_option($opts, "x-systemd.automount") ||
++       (grep { $_ eq "comment=systemd.automount" } split(/,/, $opts)) ?
++	1 : 0;
++}
++
++# automount_unit(directory)
++# Returns the name of the automount unit that systemd creates for an fstab
++# entry on some directory: the canonical directory, escaped like
++# systemd-escape --path does
++sub automount_unit
++{
++my ($dir) = @_;
++$dir = &canonical_dir($dir);
++utf8::encode($dir) if (utf8::is_utf8($dir));
++$dir =~ s/^\/+//;
++$dir =~ s/\/+$//;
++return "-.automount" if ($dir eq "");
++my $name = "";
++my $first = 1;
++foreach my $c (split(//, $dir)) {
++	if ($c eq "/") {
++		$name .= "-";
++		}
++	elsif ($c =~ /^[a-zA-Z0-9:_.]$/ && !($first && $c eq ".")) {
++		$name .= $c;
++		}
++	else {
++		$name .= sprintf("\\x%02x", ord($c));
++		}
++	$first = 0;
++	}
++return $name.".automount";
++}
++
++# automount_native(directory)
++# Returns 1 if systemd loads the automount unit for a directory from a unit
++# file of its own rather than from its fstab generator: a file of that name
++# in a directory that systemd's unit search path puts before
++# /run/systemd/generator, or in one after it while the generator has made no
++# such file
++sub automount_native
++{
++my $unit = &automount_unit($_[0]);
++my @before = ( "/etc/systemd/system.control", "/run/systemd/system.control",
++	       "/run/systemd/transient", "/run/systemd/generator.early",
++	       "/etc/systemd/system", "/etc/systemd/system.attached",
++	       "/run/systemd/system", "/run/systemd/system.attached" );
++my @after = ( "/usr/local/lib/systemd/system", "/lib/systemd/system",
++	      "/usr/lib/systemd/system", "/run/systemd/generator.late" );
++return 1 if (grep { -e "$_/$unit" } @before);
++return 0 if (-e "/run/systemd/generator/$unit");
++return (grep { -e "$_/$unit" } @after) ? 1 : 0;
++}
++
++# top_mount(directory)
++# Returns the type and source of the filesystem mounted last on a directory,
++# or an empty list if nothing is mounted on it
++sub top_mount
++{
++my ($dir) = @_;
++$dir = &canonical_dir($dir);
++my @rv;
++open(my $fh, "<", "/proc/mounts") || return ( );
++while(my $l = <$fh>) {
++	my @p = split(/\s+/, $l);
++	foreach my $f (@p[0..1]) {
++		$f =~ s/\\([0-7]{3})/chr(oct($1))/ge;
++		}
++	@rv = ( $p[2], $p[0] ) if ($p[1] eq $dir);
++	}
++close($fh);
++return @rv;
++}
++
++# automount_waits(directory)
++# Returns 1 if the filesystem mounted last on a directory is the trigger of a
++# systemd automount unit, so that nothing is mounted through it
++sub automount_waits
++{
++my ($type, $source) = &top_mount($_[0]);
++return defined($type) && $type eq "autofs" && $source eq "systemd-1" ? 1 : 0;
++}
++
++# run_systemctl(command, [unit])
++# Runs systemctl with a command for systemd or a unit, and returns an error
++# message if it fails
++sub run_systemctl
++{
++my ($cmd, $unit) = @_;
++my $out = &backquote_logged("systemctl ".$cmd.
++	(defined($unit) ? " ".quotemeta($unit) : "")." 2>&1 </dev/null");
++return undef if (!$?);
++return &text('linux_esystemctl',
++	     "<tt>".&html_escape(join(" ", "systemctl", $cmd,
++				      defined($unit) ? ( $unit ) : ( )))."</tt>",
++	     "<pre>".&html_escape($out)."</pre>");
++}
++
++# automount_follow_fstab(directory, "stop"|"start")
++# Makes the systemd automount unit of a directory follow the fstab file. With
++# "stop", its trigger is removed if it waits on the directory and neither an
++# fstab entry for the directory nor a unit file of its own asks for it. With
++# "start", it is started if nothing is mounted on the directory and an fstab
++# entry asks for it. Returns an error message if systemctl fails.
++#
++# Stopping the unit detaches everything mounted on the directory, so the
++# trigger is removed only while nothing is mounted through it. An access in
++# the moment between that check and the stop can still mount the filesystem
++# through it, which is then detached as well: the directory is left as the
++# caller asked for, but not refused while the filesystem is in use, as umount
++# would refuse it.
++sub automount_follow_fstab
++{
++my ($dir, $action) = @_;
++my $cdir = &canonical_dir($dir);
++my $want = grep { $_->[2] ne "auto" && $_->[2] ne "autofs" &&
++		  &wants_automount($_->[3]) &&
++		  &canonical_dir($_->[0]) eq $cdir } &list_mounts();
++if ($action eq "stop" && !$want && &automount_waits($dir) &&
++    !&automount_native($dir)) {
++	return &run_systemctl("stop", &automount_unit($dir));
++	}
++if ($action eq "start" && $want && !&top_mount($dir)) {
++	return &run_systemctl("start", &automount_unit($dir));
++	}
++return undef;
++}
++
++# systemd_fstab_changed(directory, ...)
++# After the fstab file has changed, reloads systemd so that its mount and
++# automount units follow the file, and makes the automount units on the
++# directories of the changed entries follow it as well. Calls error if
++# systemctl fails.
++sub systemd_fstab_changed
++{
++return if (!&systemd_reads_fstab());
++undef(@list_mounts_cache);
++my %seen;
++my @dirs = grep { defined($_) && /^\// && !$seen{&canonical_dir($_)}++ } @_;
++my @err;
++foreach my $d (@dirs) {
++	push(@err, &automount_follow_fstab($d, "stop"));
++	}
++push(@err, &run_systemctl("daemon-reload"));
++foreach my $d (@dirs) {
++	push(@err, &automount_follow_fstab($d, "start"));
++	}
++@err = grep { defined($_) } @err;
++&error(join("", @err)) if (@err);
++}
++
+ 
+ # list_mounted([no-label])
+ # Return a list of all the currently mounted filesystems and swap files.
+@@ -708,6 +889,42 @@ return $uuid;
+ # or an error string if failed
+ sub mount_dir
+ {
++my ($dir, $dev, $type, $opts) = @_;
++my $stopped;
++if ($type ne "swap") {
++	my ($ttype, $tsource) = &top_mount($dir);
++	my $trigger = defined($ttype) && $ttype eq "autofs" &&
++		      $tsource eq "systemd-1";
++	if (defined($ttype) && !$trigger) {
++		# Another filesystem would be hidden below this one, as when
++		# the list or form this comes from is out of date
++		return &text('linux_emounted', "<tt>".&html_escape($dir)."</tt>");
++		}
++	if ($trigger && &systemd_reads_fstab() && !&automount_native($dir)) {
++		# The waiting trigger of a unit that systemd generates from the
++		# fstab file is removed first, so that nothing but this
++		# filesystem is mounted, and follows the fstab file again if the
++		# mount fails, as the file is then not changed. The trigger of
++		# a unit with a unit file of its own stays below this mount. The
++		# moment before the stop is open as automount_follow_fstab
++		# describes.
++		$stopped = &automount_unit($dir);
++		my $err = &run_systemctl("stop", $stopped);
++		return $err if ($err);
++		}
++	}
++my $err = &mount_dir_now(@_);
++if ($err && $stopped) {
++	my $serr = &automount_follow_fstab($dir, "start");
++	$err .= $serr if ($serr);
++	}
++return $err;
++}
++
++# mount_dir_now(directory, device, type, options)
++# Mounts a directory like mount_dir, whatever is mounted on it already
++sub mount_dir_now
++{
+ local($out, $opts, $shar, %options, %smbopts, $qdir);
+ $qdir = quotemeta($_[0]);
+ local @opts = $_[3] eq "-" || $_[3] eq "" ? ( ) :
+@@ -922,6 +1139,12 @@ else {
+ 	local $fflag = $_[4] ? "-l" : "";
+ 	$out = &backquote_logged("umount $fflag $qdir 2>&1");
+ 	if ($?) { return "<pre>$out</pre>"; }
++	if (&systemd_reads_fstab()) {
++		# What is now on the directory follows the fstab file again
++		my $err = &automount_follow_fstab($_[0], "stop") ||
++			  &automount_follow_fstab($_[0], "start");
++		return $err if ($err);
++		}
+ 	if ($_[2] eq $smbfs_fs || $_[2] eq "cifs") {
+ 		# remove options from list
+ 		&read_smbopts();
+@@ -1325,6 +1548,13 @@ if ($type ne "swap" && $type ne "auto" &&
+ 
+ 	print &ui_table_row(&hlink($text{'linux_nofail'}, "linux_nofail"),
+ 		&ui_yesno_radio("lnx_nofail", defined($options{"nofail"})));
++
++	if (&systemd_reads_fstab()) {
++		print &ui_table_row($text{'linux_automount'},
++			&ui_yesno_radio("lnx_automount",
++				defined($options{"x-systemd.automount"}) ||
++				$options{"comment"} eq "systemd.automount"));
++		}
+ 	}
+ 	
+ if ($type =~ /^ext\d+$/) {
+@@ -1910,6 +2140,15 @@ if ($_[0] ne "swap" && $_[0] ne "auto" &&
+ 
+ 	delete($options{"nofail"});
+ 	$options{"nofail"} = "" if ($in{'lnx_nofail'});
++
++	# The form offers this only where systemd reads the fstab file, and
++	# keeps the option as it is elsewhere
++	if (defined($in{'lnx_automount'})) {
++		delete($options{"x-systemd.automount"});
++		delete($options{"comment"})
++			if ($options{"comment"} eq "systemd.automount");
++		$options{"x-systemd.automount"} = "" if ($in{'lnx_automount'});
++		}
+ 	}
+ 
+ if (($_[0] eq "nfs") || ($_[0] eq "nfs4")) {
+diff --git a/mount/save_mount.cgi b/mount/save_mount.cgi
+index d945509..8b0b521 100755
+--- a/mount/save_mount.cgi
++++ b/mount/save_mount.cgi
+@@ -59,6 +59,19 @@ if (defined($in{old})) {
+ 		&error($text{'edit_egone'});
+ 	@mold = @{$mlist[$in{old}]};
+ 	&can_edit_fs(@mold[0..3]) || &error($text{'edit_ecannot'});
++	if (defined($in{'olddir'}) &&
++	    ($mold[0] ne $in{'olddir'} || $mold[1] ne $in{'olddev'})) {
++		# The list has changed since the form was shown, so that its
++		# index now names another entry
++		&error($text{'edit_egone'});
++		}
++	if (!$in{'temp'} && $mmodes[1] != 0 &&
++	    (&get_mounted($mold[0], $mold[1]) >= 0 ? 1 : 0) !=
++	    ($in{'oldmnow'} ? 1 : 0)) {
++		# Mounted or unmounted since the form was shown, as systemd
++		# does on first access, so that the choices made may not fit
++		&error($text{'save_estate'});
++		}
+ 
+ 	if (!$mnow && !$in{oldmnow} && !$msave) {
+ 		# Not mounted, so remove from fstab without checking
+-- 
+2.47.3
+
