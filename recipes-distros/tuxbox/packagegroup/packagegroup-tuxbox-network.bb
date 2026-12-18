@@ -4,7 +4,7 @@
 
 DESCRIPTION = "Tuxbox-OS network packages"
 LICENSE = "MIT"
-PR = "r3"
+PR = "r4"
 
 inherit packagegroup
 
@@ -17,6 +17,7 @@ RDEPENDS:${PN} = " \
     samba \
     nfs-utils \
     nfs-utils-client \
+    nfs-utils-mount \
     avahi-daemon \
     avahi-utils \
     ethtool \
