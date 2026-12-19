@@ -5,7 +5,7 @@
 
 METAVERSION_LAYER_BASENAME ?= "meta-tuxbox"
 
-inherit metaversion
+inherit metaversion tuxbox-image-update
 
 # Image-scoped user-visible version. DISTRO_VERSION and recipe PV stay at the
 # Yocto/OE base version; the meta-tuxbox commit count is appended for images.
@@ -21,14 +21,11 @@ TUXBOX_IMAGEBUILD[vardepsexclude] = "DATETIME"
 
 # Optional metadata overrides for /etc/image-version.
 TUXBOX_IMAGE_DESCRIPTION ?= "${IMAGE_NAME}"
-TUXBOX_IMAGE_DIR ?= "${@d.getVar('IMAGEDIR') or d.getVar('MACHINE') or ''}"
-TUXBOX_IMAGE_CHANNEL ?= "${DISTRO_TYPE}"
-TUXBOX_IMAGE_UPDATE_BASE_URL ?= "${@d.getVar('IMAGE_LOCATION_URL') or d.getVar('DISTRO_FEED_URI') or ''}"
-TUXBOX_IMAGE_UPDATE_URL ?= ""
+# TUXBOX_IMAGE_DIR, TUXBOX_IMAGE_CHANNEL, the update address and the
+# manifest names come from tuxbox-image-update.bbclass.
 TUXBOX_IMAGE_UPDATE_INFO_FILE ?= "imageversion"
 TUXBOX_IMAGE_FILE_SUFFIX ?= "${@'multi' if (bb.utils.contains('MACHINE_FEATURES', 'fastboot', True, False, d) or bb.utils.contains_any('IMAGE_CLASSES', d.getVar('TUXBOX_MULTI_IMAGE_SUFFIX_CLASSES') or '', True, False, d)) else 'usb'}"
 TUXBOX_IMAGE_FILE_NAME ?= "${IMAGE_NAME}_${TUXBOX_IMAGE_FILE_SUFFIX}.zip"
-TUXBOX_IMAGE_MANIFEST_FILE ?= "manifest.json"
 TUXBOX_IMAGE_DISCOVERY_API_URL ?= ""
 TUXBOX_VERSION_STAMP ?= "${TUXBOX_IMAGEBUILD}"
 # Compatibility toggle for /.version symlink target:
@@ -151,26 +148,16 @@ python tuxbox_generate_version_info() {
     image_version = _safe(d.getVar("IMAGE_VERSION"), distro_version)
     version_stamp = _safe(d.getVar("TUXBOX_VERSION_STAMP"), image_version)
     image_description = _safe(d.getVar("TUXBOX_IMAGE_DESCRIPTION"), image_name)
-    image_update_url = _safe(d.getVar("TUXBOX_IMAGE_UPDATE_URL"))
-    image_update_base_url = _safe(d.getVar("TUXBOX_IMAGE_UPDATE_BASE_URL"))
+    image_update_url, image_manifest_file, image_service_key = tuxbox_image_update_fields(d)
     image_update_info_file = _safe(d.getVar("TUXBOX_IMAGE_UPDATE_INFO_FILE"), "imageversion")
     image_file_name = _safe(d.getVar("TUXBOX_IMAGE_FILE_NAME"))
-    image_manifest_file = _safe(d.getVar("TUXBOX_IMAGE_MANIFEST_FILE"), "manifest.json")
     image_discovery_api_url = _safe(d.getVar("TUXBOX_IMAGE_DISCOVERY_API_URL"))
-    image_service_key = _safe(d.getVar("TUXBOX_SERVICE_KEY"))
     channel = _safe(d.getVar("TUXBOX_IMAGE_CHANNEL"), "nightly")
     if channel not in ("release", "beta", "nightly"):
         channel = "nightly"
     flash_backend = _safe(d.getVar("TUXBOX_FLASH_BACKEND"), "script")
     creator = _safe(d.getVar("CREATOR"), "Tuxbox-OS Builder")
     build_date = _safe(d.getVar("TUXBOX_IMAGEBUILD"))
-
-    if not image_update_url and image_update_base_url:
-        image_update_url = "%s/%s/%s" % (
-            image_update_base_url.rstrip("/"),
-            channel.strip("/"),
-            image_dir.strip("/"),
-        )
 
     git_repo = _detect_git_repo()
     git_ref = _safe(d.getVar("TUXBOX_VERSION_GIT_REF"), "HEAD")

@@ -40,6 +40,8 @@ here.
 
 ### Classes
 - `tuxbox-version.bbclass` - Image version information generation
+- `tuxbox-image-update.bbclass` - Online flash update address, shared by
+  `/etc/image-version` and the package-owned `/etc/tuxbox/image-update.conf`
 - `qmake5*.bbclass`, `waf-samba.bbclass`, `kodi-addon.bbclass`, `gitpkgv.bbclass`,
   `metaversion.bbclass` - build helpers migrated from meta-neutrino
 

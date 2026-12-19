@@ -2,11 +2,13 @@ DESCRIPTION = "Tuxbox image feed configuration"
 # derived from poky-feed-config
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COREBASE}/meta/COPYING.MIT;md5=3da9cfbcb788c80a0384361b4de20420"
-PR = "r5"
+PR = "r6"
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 INHIBIT_DEFAULT_DEPS = "1"
 
 DEPENDS = "opkg"
+
+inherit tuxbox-image-update
 
 IPK_FEED_SERVER ?= ""
 FEED_DEPLOYDIR_BASE_URI ?= ""
@@ -72,11 +74,44 @@ do_compile () {
 	sed -i -e "s|@build-dirname@|${BUILD_DIR}|g" "$basefeedconf"
 }
 
+# The Flash-Manager reads its update address from here before
+# /etc/image-version: a package update replaces this file, the image's own
+# file only changes with a new image. Not a conffile, so an update always
+# brings the address of the current release line.
+python tuxbox_write_image_update_conf () {
+    import os
+
+    url, manifest, key = tuxbox_image_update_fields(d)
+    path = os.path.join(d.getVar("S"), d.getVar("sysconfdir").lstrip("/"),
+                        "tuxbox", "image-update.conf")
+    bb.utils.mkdirhier(os.path.dirname(path))
+    lines = [
+        "# Online flash update address, from the package %s." % d.getVar("PN"),
+        "# Read before /etc/image-version; replaced by package updates.",
+    ]
+    if url:
+        lines.append("image_update_url=%s" % url)
+        lines.append("image_manifest_file=%s" % manifest)
+        if not tuxbox_is_placeholder_service_key(key):
+            lines.append("image_service_key=%s" % key)
+    else:
+        lines.append("# This build configures no update address.")
+    with open(path, "w") as conf:
+        conf.write("\n".join(lines) + "\n")
+}
+do_compile[postfuncs] += "tuxbox_write_image_update_conf"
+do_compile[vardeps] += "TUXBOX_IMAGE_DIR TUXBOX_IMAGE_CHANNEL \
+    TUXBOX_IMAGE_UPDATE_BASE_URL TUXBOX_IMAGE_UPDATE_URL \
+    TUXBOX_IMAGE_MANIFEST_FILE TUXBOX_IMAGE_UPDATE_MANIFEST_FILE \
+    TUXBOX_SERVICE_KEY"
+
 do_install () {
 	install -d ${D}${sysconfdir}/opkg
 	install -m 0644  ${S}/${sysconfdir}/opkg/* ${D}${sysconfdir}/opkg/
+	install -d ${D}${sysconfdir}/tuxbox
+	install -m 0644 ${S}/${sysconfdir}/tuxbox/image-update.conf ${D}${sysconfdir}/tuxbox/
 }
 
-FILES:${PN} = "${sysconfdir}/opkg/"
+FILES:${PN} = "${sysconfdir}/opkg/ ${sysconfdir}/tuxbox/image-update.conf"
 
 CONFFILES:${PN} += "${sysconfdir}/opkg/base-feeds.conf"
