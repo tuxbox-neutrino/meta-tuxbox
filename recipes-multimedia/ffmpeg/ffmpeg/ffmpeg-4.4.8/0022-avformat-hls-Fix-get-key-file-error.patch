@@ -1,0 +1,34 @@
+From ed3c1b1d3a40491d5387dfeb43a80fa0d17d7256 Mon Sep 17 00:00:00 2001
+From: Zhao Zhili <zhilizhao@tencent.com>
+Date: Wed, 23 Apr 2025 20:59:41 +0800
+Subject: [PATCH 15/20] avformat/hls: Fix get key file error
+
+The offset and end_offset options are meant for segment, not for key.
+
+Signed-off-by: Zhao Zhili <zhilizhao@tencent.com>
+
+[Adapted to ffmpeg 4.4: the key URL there may be rewritten by
+key_uri_replace_old/new first; the request for it drops the segment
+options the same way.]
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/bb0c4649fb63591a2c9f5e3962815c2db8de50fc]
+---
+ libavformat/hls.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 6c7991a09d..af8c87e04e 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -1357,7 +1357,7 @@ static int open_input(HLSContext *c, struct playlist *pls, struct segment *seg,
+                 ret = AVERROR(ENOMEM);
+                 goto cleanup;
+             }
+-            if (open_url(pls->parent, &pb, key_url, &c->avio_opts, opts, NULL) == 0) {
++            if (open_url(pls->parent, &pb, key_url, &c->avio_opts, NULL, NULL) == 0) {
+                 ret = avio_read(pb, pls->key, sizeof(pls->key));
+                 if (ret != sizeof(pls->key)) {
+                     av_log(pls->parent, AV_LOG_ERROR, "Unable to read key file %s\n",
+-- 
+2.47.3
+

@@ -1,0 +1,319 @@
+From 60e1801090a41f90b0fe6949890c0537f71047c5 Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Sun, 20 Dec 2026 18:42:57 +0100
+Subject: [PATCH] avformat/hls: go on with the caller's keys when a SAMPLE-AES
+ key fails
+
+Since 0028 (FFmpeg 1cda5fe3fd), a key that cannot be opened or read
+fails the segment. For SAMPLE-AES in fragmented MP4 the subdemuxer
+decrypts the samples, and a caller can pass the keys to it in
+seg_format_options (decryption_key, decryption_keys); the key URI of
+such a playlist need not name a key file the demuxer can read. Every
+segment then failed, although the subdemuxer had its keys.
+
+Fail the segment only when the caller passed no keys. Otherwise go on
+with the keys of the caller, and do not ask for the key URI again with
+every segment. An AES-128 segment with the same key URI reads its key
+again instead of taking an earlier one.
+
+The playlist now notes whether its key was read from its key URI
+(key_valid), and the key of the playlist goes to the subdemuxer, as
+its decryption_key, only then. The mov demuxer sets up the cipher of a
+track with the key at its first encrypted sample: with a default key
+that does not belong to the track, a track whose key ID the caller has
+no key for would be decrypted with the wrong key instead of failing.
+So the subdemuxer gets the key of the first SAMPLE-AES media segment it
+reads data of, if that key was read; never a key read earlier for
+another key URI, nor one read later for another segment. A segment
+that fails to open or yields no data does not count. The header passed
+the key last read when its probe ended instead, which can belong to
+another segment. The probe reads before the subdemuxer is open: the key
+is kept until then and handed on with av_opt_set_bin(). When the probe
+reads no SAMPLE-AES segment, as behind clear segments at the start, the
+key goes on once the first one is read; such segments were passed on
+undecrypted before. A decryption_key the caller passed is not replaced.
+When handing the key on fails, every later read of that subdemuxer
+returns the error, and reading the playlist fails with it instead of
+ending there, as long as the caller wants the playlist: the subdemuxer
+does not go on without its key. A playlist the caller no longer wants
+is dropped, as read_data() does before it opens a segment.
+
+SAMPLE-AES leaves an initialization section (EXT-X-MAP) clear, so no
+key is read for one: an initialization section declared under a key URI
+that cannot be read no longer fails, and with it the playlist.
+
+The key handling of open_input() moves to update_key().
+
+Upstream-Status: Pending
+
+Authored with AI assistance
+---
+ libavformat/hls.c | 186 +++++++++++++++++++++++++++++++++++++---------
+ 1 file changed, 152 insertions(+), 34 deletions(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index c780b7c..ed90519 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -139,9 +139,22 @@ struct playlist {
+ 
+     char key_url[MAX_URL_SIZE];
+     uint8_t key[16];
++    /* key was read from key_url; 0 before the first key, and after a
++     * SAMPLE-AES key of key_url that could not be read, whose segments the
++     * keys of the caller decrypt */
++    int key_valid;
+     /* the probe in hls_read_header() opened a SAMPLE-AES media segment:
+      * one opened while the format of the subdemuxer was not known yet */
+     int probed_sample_aes;
++    /* The subdemuxer waits for the key of the first SAMPLE-AES media
++     * segment it reads data of, see media_data_read(). */
++    int demux_key_wanted;
++    /* that key, kept while the subdemuxer is not open yet */
++    uint8_t demux_key[16];
++    int demux_key_ready;
++    /* handing the key on failed: every later read of this subdemuxer
++     * returns the error */
++    int demux_key_error;
+ 
+     /* ID3 timestamp handling (elementary audio streams have ID3 timestamps
+      * (and possibly other ID3 tags) in the beginning of each segment) */
+@@ -1351,6 +1364,7 @@ static int read_key(HLSContext *c, struct playlist *pls, struct segment *seg,
+ 
+     memcpy(pls->key, key, sizeof(key));
+     av_strlcpy(pls->key_url, seg->key, sizeof(pls->key_url));
++    pls->key_valid = 1;
+ 
+     return 0;
+ }
+@@ -1367,6 +1381,102 @@ static int is_init_section(const struct playlist *pls, const struct segment *seg
+     return 0;
+ }
+ 
++/* keys the caller passes to the subdemuxer, which decrypts SAMPLE-AES */
++static int has_caller_keys(HLSContext *c)
++{
++    return av_dict_get(c->seg_format_opts, "decryption_key", NULL, AV_DICT_MATCH_CASE) ||
++           av_dict_get(c->seg_format_opts, "decryption_keys", NULL, AV_DICT_MATCH_CASE);
++}
++
++/* Make pls->key the key of seg, unless it is already. A SAMPLE-AES key
++ * that cannot be read fails the segment only when the caller passed no
++ * keys: otherwise the keys of the caller decrypt, key_valid is 0, and the
++ * key URI is not asked for again with every segment. */
++static int update_key(HLSContext *c, struct playlist *pls, struct segment *seg)
++{
++    char *key_url = NULL;
++    int ret;
++
++    if (!strcmp(seg->key, pls->key_url) &&
++        (pls->key_valid || (seg->key_type == KEY_SAMPLE_AES && has_caller_keys(c))))
++        return 0;
++
++    if (NULL != c->key_uri_replace_old && \
++        NULL != c-> key_uri_replace_new && \
++        '\0' != c->key_uri_replace_old[0]) {
++        key_url = av_strireplace(seg->key, c->key_uri_replace_old, c->key_uri_replace_new);
++    } else {
++        key_url = seg->key;
++    }
++    if (!key_url)
++        return AVERROR(ENOMEM);
++    ret = read_key(c, pls, seg, key_url);
++    if (key_url != seg->key)
++        av_free(key_url);
++    if (ret < 0) {
++        if (seg->key_type != KEY_SAMPLE_AES || !has_caller_keys(c))
++            return ret;
++        av_log(pls->parent, AV_LOG_VERBOSE,
++               "Decrypting with the keys of seg_format_options\n");
++        av_strlcpy(pls->key_url, seg->key, sizeof(pls->key_url));
++        pls->key_valid = 0;
++    }
++    return 0;
++}
++
++/* The subdemuxer about to be opened waits for the key of the first
++ * SAMPLE-AES media segment it reads data of, unless the caller passed a
++ * decryption_key: that one is not replaced. */
++static void want_demux_key(HLSContext *c, struct playlist *pls)
++{
++    pls->demux_key_wanted =
++        !av_dict_get(c->seg_format_opts, "decryption_key", NULL, AV_DICT_MATCH_CASE);
++    pls->demux_key_ready = 0;
++    pls->demux_key_error = 0;
++}
++
++/* Hand the key kept for the subdemuxer on to it, once it is open. A
++ * failure is kept: the subdemuxer must not go on without its key. */
++static int hand_on_demux_key(struct playlist *pls)
++{
++    int ret;
++
++    if (pls->demux_key_error)
++        return pls->demux_key_error;
++    if (!pls->demux_key_ready || !pls->ctx || !pls->ctx->priv_data)
++        return 0;
++    pls->demux_key_ready = 0;
++    /* only the mov demuxer decrypts SAMPLE-AES */
++    if (!strstr(pls->ctx->iformat->name, "mov"))
++        return 0;
++    ret = av_opt_set_bin(pls->ctx->priv_data, "decryption_key",
++                         pls->demux_key, sizeof(pls->demux_key), 0);
++    if (ret < 0)
++        pls->demux_key_error = ret;
++    return ret;
++}
++
++/* The subdemuxer of pls reads data of seg, a media segment; the data of an
++ * init section come from init_sec_buf. The mov demuxer sets up the cipher
++ * of a track with the key at its first encrypted sample, which comes from
++ * the first SAMPLE-AES segment it reads data of, or a later one. So that
++ * segment decides: its key goes on to the subdemuxer if it was read from
++ * its key URI, otherwise only the keys of the caller decrypt. A key read
++ * earlier for another key URI, or later for another segment, never does.
++ * Data can be read before the subdemuxer has its private data, as by the
++ * probe in hls_read_header(); the key is kept until then. */
++static int media_data_read(struct playlist *pls, struct segment *seg)
++{
++    if (seg->key_type != KEY_SAMPLE_AES || !pls->demux_key_wanted)
++        return 0;
++    pls->demux_key_wanted = 0;
++    if (!pls->key_valid || strcmp(seg->key, pls->key_url))
++        return 0;
++    memcpy(pls->demux_key, pls->key, sizeof(pls->key));
++    pls->demux_key_ready = 1;
++    return hand_on_demux_key(pls);
++}
++
+ static int open_input(HLSContext *c, struct playlist *pls, struct segment *seg, AVIOContext **in)
+ {
+     AVDictionary *opts = NULL;
+@@ -1398,26 +1508,12 @@ static int open_input(HLSContext *c, struct playlist *pls, struct segment *seg,
+         goto cleanup;
+     }
+ 
+-    if (seg->key_type == KEY_AES_128 || seg->key_type == KEY_SAMPLE_AES) {
+-        if (strcmp(seg->key, pls->key_url)) {
+-            char *key_url = NULL;
+-            if (NULL != c->key_uri_replace_old && \
+-                NULL != c-> key_uri_replace_new && \
+-                '\0' != c->key_uri_replace_old[0]) {
+-                key_url = av_strireplace(seg->key, c->key_uri_replace_old, c->key_uri_replace_new);
+-            } else {
+-                key_url = seg->key;
+-            }
+-            if (!key_url) {
+-                ret = AVERROR(ENOMEM);
+-                goto cleanup;
+-            }
+-            ret = read_key(c, pls, seg, key_url);
+-            if (key_url != seg->key)
+-                av_free(key_url);
+-            if (ret < 0)
+-                goto cleanup;
+-        }
++    /* SAMPLE-AES leaves an init section clear: it needs no key */
++    if (seg->key_type == KEY_AES_128 ||
++        (seg->key_type == KEY_SAMPLE_AES && !is_init_section(pls, seg))) {
++        ret = update_key(c, pls, seg);
++        if (ret < 0)
++            goto cleanup;
+     }
+ 
+     if (seg->key_type == KEY_AES_128) {
+@@ -1591,6 +1687,9 @@ static int read_data(void *opaque, uint8_t *buf, int buf_size)
+     int reload_count = 0;
+     struct segment *seg;
+ 
++    if (v->demux_key_error)
++        return v->demux_key_error;
++
+ restart:
+     if (!v->needed)
+         return AVERROR_EOF;
+@@ -1724,6 +1823,9 @@ reload:
+     seg = current_segment(v);
+     ret = read_from_url(v, seg, buf, buf_size);
+     if (ret > 0) {
++        int err = media_data_read(v, seg);
++        if (err < 0)
++            return err;
+         if (just_opened && v->is_id3_timestamped != 0) {
+             /* Intercept ID3 tags here, elementary audio streams are required
+              * to convey timestamps using them in the beginning of each segment. */
+@@ -2157,6 +2259,7 @@ static int hls_read_header(AVFormatContext *s)
+         pls->ctx->probesize = s->probesize > 0 ? s->probesize : 1024 * 4;
+         pls->ctx->max_analyze_duration = s->max_analyze_duration > 0 ? s->max_analyze_duration : 4 * AV_TIME_BASE;
+         pls->ctx->interrupt_callback = s->interrupt_callback;
++        want_demux_key(c, pls);
+         url = av_strdup(pls->segments[0]->url);
+         ret = av_probe_input_buffer(&pls->pb, &in_fmt, url, NULL, 0, 0);
+ 
+@@ -2180,20 +2283,13 @@ static int hls_read_header(AVFormatContext *s)
+         /* the segments the probe opened, not the current one: the probe
+          * can read past it, skip it, or reload a live playlist, which
+          * frees its segments */
+-        if (pls->probed_sample_aes) {
+-            if (strstr(in_fmt->name, "mov")) {
+-                char key[33];
+-                ff_data_to_hex(key, pls->key, sizeof(pls->key), 0);
+-                key[32] = '\0';
+-                av_dict_set(&options, "decryption_key", key, 0);
+-            } else {
+-                av_log(s, AV_LOG_ERROR,
+-                       "SAMPLE-AES encryption is only supported for fragmented MP4 segments\n");
+-                avformat_free_context(pls->ctx);
+-                pls->ctx = NULL;
+-                ret = AVERROR_PATCHWELCOME;
+-                goto fail;
+-            }
++        if (pls->probed_sample_aes && !strstr(in_fmt->name, "mov")) {
++            av_log(s, AV_LOG_ERROR,
++                   "SAMPLE-AES encryption is only supported for fragmented MP4 segments\n");
++            avformat_free_context(pls->ctx);
++            pls->ctx = NULL;
++            ret = AVERROR_PATCHWELCOME;
++            goto fail;
+         }
+ 
+         pls->ctx->pb       = &pls->pb;
+@@ -2213,6 +2309,13 @@ static int hls_read_header(AVFormatContext *s)
+         av_dict_free(&options);
+         if (ret < 0)
+             goto fail;
++        /* the key of a SAMPLE-AES segment read before the subdemuxer had
++         * its private data: by the probe, or by avformat_open_input() when
++         * the caller lets it skip initial bytes. Handing the key on can
++         * also have failed while avformat_open_input() read, which the
++         * subdemuxer takes for the end of its data: the header fails. */
++        if ((ret = hand_on_demux_key(pls)) < 0)
++            goto fail;
+ 
+         if (pls->id3_deferred_extra && pls->ctx->nb_streams == 1) {
+             ff_id3v2_parse_apic(pls->ctx, pls->id3_deferred_extra);
+@@ -2465,6 +2568,21 @@ static int hls_read_packet(AVFormatContext *s, AVPacket *pkt)
+                 AVRational tb;
+                 ret = av_read_frame(pls->ctx, pls->pkt);
+                 if (ret < 0) {
++                    /* Handing the key on failed: an error, not the end of
++                     * the playlist, as long as the caller wants it. One it
++                     * no longer wants is dropped, as read_data() does
++                     * before it opens a segment. */
++                    if (pls->demux_key_error) {
++                        if (playlist_needed(pls))
++                            return pls->demux_key_error;
++                        ff_format_io_close(pls->parent, &pls->input);
++                        pls->input_read_done = 0;
++                        ff_format_io_close(pls->parent, &pls->input_next);
++                        pls->input_next_requested = 0;
++                        pls->needed = 0;
++                        av_log(s, AV_LOG_INFO, "No longer receiving playlist %d\n", i);
++                        break;
++                    }
+                     if (!avio_feof(&pls->pb) && ret != AVERROR_EOF)
+                         return ret;
+                     break;
+-- 
+2.47.3
+

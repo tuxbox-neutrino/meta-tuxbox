@@ -1,0 +1,48 @@
+From 177fe7c6d911e05e0e97ff712bbe4ad77a3812a8 Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Sun, 20 Dec 2026 17:14:59 +0100
+Subject: [PATCH] avformat/utils: fail avformat_open_input() when its options
+ cannot be copied
+
+avformat_open_input() works on a copy of the options it is given, and
+did not check whether av_dict_copy() could make it. When an allocation
+failed there, the copy lacked options and the input was opened without
+them; the HLS demuxer passes the keys of the caller to its subdemuxer
+in them (0038, 0039), and such a subdemuxer opened without those keys.
+FFmpeg master copies the options the same way in libavformat/demux.c.
+
+Fail with the error of the copy instead. The copy moves below the line
+that marks a caller's I/O context as such, which must come before any
+jump to the fail path, so that the fail path does not close that
+context.
+
+Upstream-Status: Pending
+
+Authored with AI assistance
+---
+ libavformat/utils.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/libavformat/utils.c b/libavformat/utils.c
+index d79a13c..8f471e9 100644
+--- a/libavformat/utils.c
++++ b/libavformat/utils.c
+@@ -526,12 +526,12 @@ int avformat_open_input(AVFormatContext **ps, const char *filename,
+     if (fmt)
+         s->iformat = fmt;
+ 
+-    if (options)
+-        av_dict_copy(&tmp, *options, 0);
+-
+     if (s->pb) // must be before any goto fail
+         s->flags |= AVFMT_FLAG_CUSTOM_IO;
+ 
++    if (options && (ret = av_dict_copy(&tmp, *options, 0)) < 0)
++        goto fail;
++
+     if ((ret = av_opt_set_dict(s, &tmp)) < 0)
+         goto fail;
+ 
+-- 
+2.47.3
+

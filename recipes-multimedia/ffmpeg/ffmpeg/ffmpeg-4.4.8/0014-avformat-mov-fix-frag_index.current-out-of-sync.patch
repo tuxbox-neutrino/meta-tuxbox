@@ -1,0 +1,65 @@
+From e5cb9bd81731f0a9c8e56b06a550e50ed3b93e16 Mon Sep 17 00:00:00 2001
+From: Zhao Zhili <zhilizhao@tencent.com>
+Date: Sun, 31 Jul 2022 01:14:11 +0800
+Subject: [PATCH 07/20] avformat/mov: fix frag_index.current out of sync
+
+frag_index.current is used by cenc_filter, and is updated inside
+mov_read_moof. It can out of sync regarding to mov_read_packet.
+
+Partly fix ticket #9807.
+
+Signed-off-by: Zhao Zhili <zhilizhao@tencent.com>
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/98dcdd1868c7697277a0448015d650c1756f3176]
+---
+ libavformat/mov.c | 27 ++++++++++++++++++++++++++-
+ 1 file changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index ca05d2395a..93c2531876 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -6977,6 +6977,31 @@ static int cenc_decrypt(MOVContext *c, MOVStreamContext *sc, AVEncryptionInfo *s
+     }
+ }
+ 
++static MOVFragmentStreamInfo *get_frag_stream_info_from_pkt(MOVFragmentIndex *frag_index, AVPacket *pkt, int id)
++{
++    int current = frag_index->current;
++
++    if (!frag_index->nb_items)
++        return NULL;
++
++    // Check frag_index->current is the right one for pkt. It can out of sync.
++    if (current >= 0 && current < frag_index->nb_items) {
++        if (frag_index->item[current].moof_offset < pkt->pos &&
++            (current + 1 == frag_index->nb_items ||
++             frag_index->item[current + 1].moof_offset > pkt->pos))
++            return get_frag_stream_info(frag_index, current, id);
++    }
++
++
++    for (int i = 0; i < frag_index->nb_items; i++) {
++        if (frag_index->item[i].moof_offset > pkt->pos)
++            break;
++        current = i;
++    }
++    frag_index->current = current;
++    return get_frag_stream_info(frag_index, current, id);
++}
++
+ static int cenc_filter(MOVContext *mov, AVStream* st, MOVStreamContext *sc, AVPacket *pkt, int current_index)
+ {
+     MOVFragmentStreamInfo *frag_stream_info;
+@@ -6984,7 +7009,7 @@ static int cenc_filter(MOVContext *mov, AVStream* st, MOVStreamContext *sc, AVPa
+     AVEncryptionInfo *encrypted_sample;
+     int encrypted_index, ret;
+ 
+-    frag_stream_info = get_frag_stream_info(&mov->frag_index, mov->frag_index.current, st->id);
++    frag_stream_info = get_frag_stream_info_from_pkt(&mov->frag_index, pkt, st->id);
+     encrypted_index = current_index;
+     encryption_index = NULL;
+     if (frag_stream_info) {
+-- 
+2.47.3
+

@@ -1,0 +1,33 @@
+From 1109dd330966cb0ed8e1ffd5c1393908deb11b1e Mon Sep 17 00:00:00 2001
+From: Peter Krefting <peter@softwolves.pp.se>
+Date: Wed, 18 Nov 2026 14:49:26 +0100
+Subject: [PATCH 20/20] avformat/mov: Fix memory leak
+
+The AES context allocated by cbc1_scheme_decrypt() or
+cbcs_scheme_decrypt() was never cleaned up.
+
+Found-by: Claude Opus 5.5
+
+[Adapted to ffmpeg 4.4: the stream contexts are freed in mov_read_close()
+there, so the AES context is freed in that place.]
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/5c35cd56d0b41d6ee786b742b1c3cd870f434a1c]
+---
+ libavformat/mov.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index 70fa4837c0..265ac23e49 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -7816,6 +7816,7 @@ static int mov_read_close(AVFormatContext *s)
+         mov_free_encryption_index(&sc->cenc.encryption_index);
+         av_encryption_info_free(sc->cenc.default_encrypted_sample);
+         av_aes_ctr_free(sc->cenc.aes_ctr);
++        av_freep(&sc->cenc.aes_ctx);
+ 
+         av_freep(&sc->stereo3d);
+         av_freep(&sc->spherical);
+-- 
+2.47.3
+

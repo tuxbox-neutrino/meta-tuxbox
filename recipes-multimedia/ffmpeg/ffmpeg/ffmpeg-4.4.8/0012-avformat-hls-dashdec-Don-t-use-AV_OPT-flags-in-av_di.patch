@@ -1,0 +1,62 @@
+From 09dbc2f7c09cb9b97912d2ed002e18ddfde7929d Mon Sep 17 00:00:00 2001
+From: Andreas Rheinhardt <andreas.rheinhardt@outlook.com>
+Date: Sun, 15 May 2022 19:32:44 +0200
+Subject: [PATCH 05/20] avformat/hls, dashdec: Don't use AV_OPT flags in
+ av_dict_set()
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+av_dict_set() expects a different set of flags, namely the AV_DICT_*
+flags. Using AV_OPT_FLAG_DECODING_PARAM (or any AV_OPT_FLAG_*) ic
+av_dict_set() is therefore completely wrong and given that av_dict_set()
+just doesn't care about whether the string it receives has anything
+to do with a decoding parameter or not, it should just be removed
+without replacement.
+(The numerical value of AV_OPT_FLAG_DECODING_PARAM currently coincides
+with AV_DICT_IGNORE_SUFFIX. Given that the dictionaries we are dealing
+with here are always empty (i.e. NULL) before the calls to
+av_dict_set(), this flag changes nothing. It would be different if
+it were equal to one of the AV_DICT_DONT_STRDUP_* values.)
+
+Reviewed-by: Jan Ekström <jeebjp@gmail.com>
+Signed-off-by: Andreas Rheinhardt <andreas.rheinhardt@outlook.com>
+
+[Adapted to ffmpeg 4.4: the explicit termination of the hex key stays,
+ff_data_to_hex() does not terminate the string there.]
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/e3580f60775c897c3b13b178c57ab191ecc4a031]
+---
+ libavformat/dashdec.c | 2 +-
+ libavformat/hls.c     | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/libavformat/dashdec.c b/libavformat/dashdec.c
+index ab3bcf7bb0..25675dec4e 100644
+--- a/libavformat/dashdec.c
++++ b/libavformat/dashdec.c
+@@ -1946,7 +1946,7 @@ static int reopen_demux_for_component(AVFormatContext *s, struct representation
+     pls->ctx->io_open  = nested_io_open;
+ 
+     if (c->cenc_decryption_key)
+-        av_dict_set(&in_fmt_opts, "decryption_key", c->cenc_decryption_key, AV_OPT_FLAG_DECODING_PARAM);
++        av_dict_set(&in_fmt_opts, "decryption_key", c->cenc_decryption_key, 0);
+ 
+     // provide additional information from mpd if available
+     ret = avformat_open_input(&pls->ctx, "", in_fmt, &in_fmt_opts); //pls->init_section->url
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 41d9b8c6da..6c7991a09d 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -2134,7 +2134,7 @@ static int hls_read_header(AVFormatContext *s)
+                 char key[33];
+                 ff_data_to_hex(key, pls->key, sizeof(pls->key), 0);
+                 key[32] = '\0';
+-                av_dict_set(&options, "decryption_key", key, AV_OPT_FLAG_DECODING_PARAM);
++                av_dict_set(&options, "decryption_key", key, 0);
+             } else {
+                 av_log(s, AV_LOG_ERROR,
+                        "SAMPLE-AES encryption is only supported for fragmented MP4 segments\n");
+-- 
+2.47.3
+

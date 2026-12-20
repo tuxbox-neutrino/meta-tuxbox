@@ -1,0 +1,128 @@
+From 00020f98841b0fc76dbf3073a952be0b57eba25a Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Sun, 20 Dec 2026 16:45:32 +0100
+Subject: [PATCH] avformat/hls: check the SAMPLE-AES segments the header probe
+ opened
+
+hls_read_header() takes the current segment of a playlist before it
+probes the playlist, and looks at the key type of that segment after
+the probe. The probe can reload a live playlist, which frees its
+segments, and the segment is then used after it was freed (FFmpeg
+ticket #10825; FFmpeg b2b23f353a takes the current segment again after
+the probe).
+
+Here the key type also decides whether the playlist is refused, since
+only the mov demuxer decrypts SAMPLE-AES in 4.4 (0010). Neither the
+segment taken before the probe nor the one taken after it says what
+the probe read: a probe that does not find a format soon reads up to
+1 MiB, past the current segment, and a segment that fails to open is
+skipped. A SAMPLE-AES playlist for another demuxer could then pass,
+and its encrypted data be decoded.
+
+Note in the playlist when a SAMPLE-AES segment has been opened while
+the format of its subdemuxer is not known yet, and decide on that after
+the probe. A segment that fails to open does not count, nor does an
+initialization section (EXT-X-MAP): it takes the key type in effect
+where it is declared, but SAMPLE-AES leaves it clear. For the same
+reason an initialization section is not refused once the demuxer is
+known, as when a restarted MPEG-TS subdemuxer (0006) loads it again.
+
+Upstream-Status: Inappropriate [4.4 only: the refusal belongs to the 4.4 backport of SAMPLE-AES in 0010]
+
+Authored with AI assistance
+---
+ libavformat/hls.c | 36 ++++++++++++++++++++++++++++--------
+ 1 file changed, 28 insertions(+), 8 deletions(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 1e1807c..3fbc730 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -139,6 +139,9 @@ struct playlist {
+ 
+     char key_url[MAX_URL_SIZE];
+     uint8_t key[16];
++    /* the probe in hls_read_header() opened a SAMPLE-AES media segment:
++     * one opened while the format of the subdemuxer was not known yet */
++    int probed_sample_aes;
+ 
+     /* ID3 timestamp handling (elementary audio streams have ID3 timestamps
+      * (and possibly other ID3 tags) in the beginning of each segment) */
+@@ -1352,6 +1355,18 @@ static int read_key(HLSContext *c, struct playlist *pls, struct segment *seg,
+     return 0;
+ }
+ 
++/* seg is an initialization section (EXT-X-MAP) of pls. It takes the key
++ * type in effect where it is declared, but SAMPLE-AES leaves it clear. */
++static int is_init_section(const struct playlist *pls, const struct segment *seg)
++{
++    int i;
++
++    for (i = 0; i < pls->n_init_sections; i++)
++        if (pls->init_sections[i] == seg)
++            return 1;
++    return 0;
++}
++
+ static int open_input(HLSContext *c, struct playlist *pls, struct segment *seg, AVIOContext **in)
+ {
+     AVDictionary *opts = NULL;
+@@ -1372,10 +1387,11 @@ static int open_input(HLSContext *c, struct playlist *pls, struct segment *seg,
+            seg->url, seg->url_offset, pls->index);
+ 
+     /* Only the mov demuxer decrypts SAMPLE-AES. Once the demuxer of the
+-     * playlist is known, segments for any other demuxer are refused; the
+-     * first segment is checked in hls_read_header() after probing. */
+-    if (seg->key_type == KEY_SAMPLE_AES && pls->ctx && pls->ctx->iformat &&
+-        !strstr(pls->ctx->iformat->name, "mov")) {
++     * playlist is known, media segments for any other demuxer are refused;
++     * the segments the probe opens are checked in hls_read_header() after
++     * probing. */
++    if (seg->key_type == KEY_SAMPLE_AES && !is_init_section(pls, seg) &&
++        pls->ctx && pls->ctx->iformat && !strstr(pls->ctx->iformat->name, "mov")) {
+         av_log(pls->parent, AV_LOG_ERROR,
+                "SAMPLE-AES encryption is only supported for fragmented MP4 segments\n");
+         ret = AVERROR_PATCHWELCOME;
+@@ -1445,6 +1461,10 @@ static int open_input(HLSContext *c, struct playlist *pls, struct segment *seg,
+         }
+     }
+ 
++    if (ret == 0 && seg->key_type == KEY_SAMPLE_AES &&
++        (!pls->ctx || !pls->ctx->iformat) && !is_init_section(pls, seg))
++        pls->probed_sample_aes = 1;
++
+ cleanup:
+     av_dict_free(&opts);
+     pls->cur_seg_offset = 0;
+@@ -2098,7 +2118,6 @@ static int hls_read_header(AVFormatContext *s)
+         char *url;
+         ff_const59 AVInputFormat *in_fmt = NULL;
+         AVDictionary *options = NULL;
+-        struct segment *seg = NULL;
+ 
+         if (!(pls->ctx = avformat_alloc_context())) {
+             ret = AVERROR(ENOMEM);
+@@ -2135,8 +2154,6 @@ static int hls_read_header(AVFormatContext *s)
+         ffio_init_context(&pls->pb, pls->read_buffer, INITIAL_BUFFER_SIZE, 0, pls,
+                           read_data, NULL, NULL);
+ 
+-        seg = current_segment(pls);
+-
+         pls->ctx->probesize = s->probesize > 0 ? s->probesize : 1024 * 4;
+         pls->ctx->max_analyze_duration = s->max_analyze_duration > 0 ? s->max_analyze_duration : 4 * AV_TIME_BASE;
+         pls->ctx->interrupt_callback = s->interrupt_callback;
+@@ -2160,7 +2177,10 @@ static int hls_read_header(AVFormatContext *s)
+         }
+         av_free(url);
+ 
+-        if (seg && seg->key_type == KEY_SAMPLE_AES) {
++        /* the segments the probe opened, not the current one: the probe
++         * can read past it, skip it, or reload a live playlist, which
++         * frees its segments */
++        if (pls->probed_sample_aes) {
+             if (strstr(in_fmt->name, "mov")) {
+                 char key[33];
+                 ff_data_to_hex(key, pls->key, sizeof(pls->key), 0);
+-- 
+2.47.3
+

@@ -1,0 +1,40 @@
+From 58fc79eecbe1fd7bcb3473523c998213041efb83 Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Sun, 20 Dec 2026 18:07:06 +0100
+Subject: [PATCH] avformat/hls: fail the header when the subdemuxer options
+ fail
+
+hls_read_header() copies the segment format options (seg_format_options)
+into the options of the subdemuxer of a playlist without checking the
+copy. When av_dict_copy() failed, the subdemuxer was opened without the
+options that could not be copied, among them the keys a caller passes
+for encrypted samples, which were then read without them.
+
+Fail the header in that case, and free what was copied.
+
+Upstream-Status: Pending
+
+Authored with AI assistance
+---
+ libavformat/hls.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index ed90519..0065f06 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -2299,7 +2299,10 @@ static int hls_read_header(AVFormatContext *s)
+         if ((ret = ff_copy_whiteblacklists(pls->ctx, s)) < 0)
+             goto fail;
+ 
+-        av_dict_copy(&options, c->seg_format_opts, 0);
++        if ((ret = av_dict_copy(&options, c->seg_format_opts, 0)) < 0) {
++            av_dict_free(&options);
++            goto fail;
++        }
+ 
+         /* the url only names the input; a live playlist the probe
+          * reloaded can be empty for a while */
+-- 
+2.47.3
+

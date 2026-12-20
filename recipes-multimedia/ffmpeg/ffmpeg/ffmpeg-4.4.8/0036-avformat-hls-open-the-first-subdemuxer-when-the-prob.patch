@@ -1,0 +1,42 @@
+From dce3d6ab17a2f34072ba2d65b39ef4c91bd7e4e8 Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Sun, 20 Dec 2026 16:19:52 +0100
+Subject: [PATCH] avformat/hls: open the first subdemuxer when the probe
+ emptied the list
+
+hls_read_header() probes a playlist and then opens its subdemuxer with
+the URL of the first segment. The probe can reload a live playlist,
+and the reloaded playlist may hold no segment yet: the first segment
+was then read from an empty list.
+
+The URL only names the input of the subdemuxer, whose data comes from
+the playlist. Take the URL of the playlist while it holds no segment,
+as the restart of the subdemuxer does.
+
+Upstream-Status: Pending
+
+Authored with AI assistance
+---
+ libavformat/hls.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 3fbc730..c780b7c 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -2205,7 +2205,11 @@ static int hls_read_header(AVFormatContext *s)
+ 
+         av_dict_copy(&options, c->seg_format_opts, 0);
+ 
+-        ret = avformat_open_input(&pls->ctx, pls->segments[0]->url, in_fmt, &options);
++        /* the url only names the input; a live playlist the probe
++         * reloaded can be empty for a while */
++        ret = avformat_open_input(&pls->ctx,
++                                  pls->n_segments ? pls->segments[0]->url : pls->url,
++                                  in_fmt, &options);
+         av_dict_free(&options);
+         if (ret < 0)
+             goto fail;
+-- 
+2.47.3
+

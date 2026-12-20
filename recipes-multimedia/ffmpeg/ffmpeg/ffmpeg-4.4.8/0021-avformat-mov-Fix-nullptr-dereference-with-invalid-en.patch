@@ -1,0 +1,46 @@
+From a8b75e6fff7299e67868fde6f291e08dd4e9008b Mon Sep 17 00:00:00 2001
+From: Dale Curtis <dalecurtis@chromium.org>
+Date: Fri, 2 Aug 2024 22:04:46 +0000
+Subject: [PATCH 14/20] avformat/mov: Fix nullptr dereference with invalid
+ encryption metadata.
+
+Found by fuzzer.
+
+Bug: https://crbug.com/356720789
+Signed-off-by: Dale Curtis <dalecurtis@chromium.org>
+Signed-off-by: Michael Niedermayer <michael@niedermayer.cc>
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/4230379835780c855818d7141082d9558e3842dc]
+---
+ libavformat/mov.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index e50079a55d..f8fdd9ac56 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -7037,15 +7037,19 @@ static int cenc_filter(MOVContext *mov, AVStream* st, MOVStreamContext *sc, AVPa
+             return AVERROR_INVALIDDATA;
+         }
+ 
++        encrypted_sample = NULL;
+         if (!encryption_index->nb_encrypted_samples) {
+             // Full-sample encryption with default settings.
+             encrypted_sample = sc->cenc.default_encrypted_sample;
+         } else if (encrypted_index >= 0 && encrypted_index < encryption_index->nb_encrypted_samples) {
+             // Per-sample setting override.
+             encrypted_sample = encryption_index->encrypted_samples[encrypted_index];
+-            if (!encrypted_sample)
++            if (!encrypted_sample) {
+                 encrypted_sample = sc->cenc.default_encrypted_sample;
+-        } else {
++            }
++        }
++
++        if (!encrypted_sample) {
+             av_log(mov->fc, AV_LOG_ERROR, "Incorrect number of samples in encryption info\n");
+             return AVERROR_INVALIDDATA;
+         }
+-- 
+2.47.3
+

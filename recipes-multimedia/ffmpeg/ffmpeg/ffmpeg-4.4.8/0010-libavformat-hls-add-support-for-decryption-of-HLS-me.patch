@@ -1,0 +1,164 @@
+From af0584281c9f7bb5692cd32523d774f70010632d Mon Sep 17 00:00:00 2001
+From: Nachiket Tarate <nachiket.programmer@gmail.com>
+Date: Wed, 22 Sep 2021 00:12:00 +0530
+Subject: [PATCH 03/20] libavformat/hls: add support for decryption of HLS
+ media segments encrypted using SAMPLE-AES encryption method
+
+Apple HTTP Live Streaming Sample Encryption:
+
+https://developer.apple.com/library/ios/documentation/AudioVideo/Conceptual/HLS_Sample_Encryption
+
+Signed-off-by: Nachiket Tarate <nachiket.programmer@gmail.com>
+Signed-off-by: Steven Liu <lq@chinaffmpeg.org>
+
+[Backported to ffmpeg 4.4 for fragmented MP4 segments only: the key is
+fetched and handed to the mov demuxer as decryption_key, which decrypts
+the samples. The decryption of MPEG-TS and packed audio segments
+(hls_sample_encryption.c, the stream types added to mpegts.c and the ID3
+audio setup parsing) is left out. SAMPLE-AES segments for any other
+demuxer than mov are refused, as 4.4 refused SAMPLE-AES before: the first
+segment after probing, later ones when they are opened.]
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/ff958b38463f6ebd17471c40001287c71698f639, fragmented MP4 part only]
+---
+ libavformat/hls.c | 64 ++++++++++++++++++++++++++++++++++++-----------
+ 1 file changed, 49 insertions(+), 15 deletions(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index c8cfbebdd7..41d9b8c6da 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -2,6 +2,7 @@
+  * Apple HTTP Live Streaming demuxer
+  * Copyright (c) 2010 Martin Storsjo
+  * Copyright (c) 2013 Anssi Hannula
++ * Copyright (c) 2021 Nachiket Tarate
+  *
+  * This file is part of FFmpeg.
+  *
+@@ -1083,7 +1084,10 @@ fail:
+ 
+ static struct segment *current_segment(struct playlist *pls)
+ {
+-    return pls->segments[pls->cur_seq_no - pls->start_seq_no];
++    int64_t n = pls->cur_seq_no - pls->start_seq_no;
++    if (n >= pls->n_segments)
++        return NULL;
++    return pls->segments[n];
+ }
+ 
+ static struct segment *next_segment(struct playlist *pls)
+@@ -1327,10 +1331,18 @@ static int open_input(HLSContext *c, struct playlist *pls, struct segment *seg,
+     av_log(pls->parent, AV_LOG_VERBOSE, "HLS request for url '%s', offset %"PRId64", playlist %d\n",
+            seg->url, seg->url_offset, pls->index);
+ 
+-    if (seg->key_type == KEY_NONE) {
+-        ret = open_url(pls->parent, in, seg->url, &c->avio_opts, opts, &is_http);
+-    } else if (seg->key_type == KEY_AES_128) {
+-        char iv[33], key[33], url[MAX_URL_SIZE];
++    /* Only the mov demuxer decrypts SAMPLE-AES. Once the demuxer of the
++     * playlist is known, segments for any other demuxer are refused; the
++     * first segment is checked in hls_read_header() after probing. */
++    if (seg->key_type == KEY_SAMPLE_AES && pls->ctx && pls->ctx->iformat &&
++        !strstr(pls->ctx->iformat->name, "mov")) {
++        av_log(pls->parent, AV_LOG_ERROR,
++               "SAMPLE-AES encryption is only supported for fragmented MP4 segments\n");
++        ret = AVERROR_PATCHWELCOME;
++        goto cleanup;
++    }
++
++    if (seg->key_type == KEY_AES_128 || seg->key_type == KEY_SAMPLE_AES) {
+         if (strcmp(seg->key, pls->key_url)) {
+             char *key_url = NULL;
+             AVIOContext *pb = NULL;
+@@ -1360,6 +1372,10 @@ static int open_input(HLSContext *c, struct playlist *pls, struct segment *seg,
+             if (key_url != seg->key)
+                 av_free(key_url);
+         }
++    }
++
++    if (seg->key_type == KEY_AES_128) {
++        char iv[33], key[33], url[MAX_URL_SIZE];
+         ff_data_to_hex(iv, seg->iv, sizeof(seg->iv), 0);
+         ff_data_to_hex(key, pls->key, sizeof(pls->key), 0);
+         iv[32] = key[32] = '\0';
+@@ -1376,13 +1392,9 @@ static int open_input(HLSContext *c, struct playlist *pls, struct segment *seg,
+             goto cleanup;
+         }
+         ret = 0;
+-    } else if (seg->key_type == KEY_SAMPLE_AES) {
+-        av_log(pls->parent, AV_LOG_ERROR,
+-               "SAMPLE-AES encryption is not supported yet\n");
+-        ret = AVERROR_PATCHWELCOME;
++    } else {
++        ret = open_url(pls->parent, in, seg->url, &c->avio_opts, opts, &is_http);
+     }
+-    else
+-      ret = AVERROR(ENOSYS);
+ 
+     /* Seek to the requested position. If this was a HTTP request, the offset
+      * should already be where want it to, but this allows e.g. local testing
+@@ -2054,7 +2066,8 @@ static int hls_read_header(AVFormatContext *s)
+         struct playlist *pls = c->playlists[i];
+         char *url;
+         ff_const59 AVInputFormat *in_fmt = NULL;
+-        AVDictionary *seg_format_opts = NULL;
++        AVDictionary *options = NULL;
++        struct segment *seg = NULL;
+ 
+         if (!(pls->ctx = avformat_alloc_context())) {
+             ret = AVERROR(ENOMEM);
+@@ -2087,8 +2100,12 @@ static int hls_read_header(AVFormatContext *s)
+             pls->ctx = NULL;
+             goto fail;
+         }
++
+         ffio_init_context(&pls->pb, pls->read_buffer, INITIAL_BUFFER_SIZE, 0, pls,
+                           read_data, NULL, NULL);
++
++        seg = current_segment(pls);
++
+         pls->ctx->probesize = s->probesize > 0 ? s->probesize : 1024 * 4;
+         pls->ctx->max_analyze_duration = s->max_analyze_duration > 0 ? s->max_analyze_duration : 4 * AV_TIME_BASE;
+         pls->ctx->interrupt_callback = s->interrupt_callback;
+@@ -2111,6 +2128,23 @@ static int hls_read_header(AVFormatContext *s)
+             goto fail;
+         }
+         av_free(url);
++
++        if (seg && seg->key_type == KEY_SAMPLE_AES) {
++            if (strstr(in_fmt->name, "mov")) {
++                char key[33];
++                ff_data_to_hex(key, pls->key, sizeof(pls->key), 0);
++                key[32] = '\0';
++                av_dict_set(&options, "decryption_key", key, AV_OPT_FLAG_DECODING_PARAM);
++            } else {
++                av_log(s, AV_LOG_ERROR,
++                       "SAMPLE-AES encryption is only supported for fragmented MP4 segments\n");
++                avformat_free_context(pls->ctx);
++                pls->ctx = NULL;
++                ret = AVERROR_PATCHWELCOME;
++                goto fail;
++            }
++        }
++
+         pls->ctx->pb       = &pls->pb;
+         pls->ctx->io_open  = nested_io_open;
+         pls->ctx->flags   |= s->flags & ~AVFMT_FLAG_CUSTOM_IO;
+@@ -2118,10 +2152,10 @@ static int hls_read_header(AVFormatContext *s)
+         if ((ret = ff_copy_whiteblacklists(pls->ctx, s)) < 0)
+             goto fail;
+ 
+-        av_dict_copy(&seg_format_opts, c->seg_format_opts, 0);
++        av_dict_copy(&options, c->seg_format_opts, 0);
+ 
+-        ret = avformat_open_input(&pls->ctx, pls->segments[0]->url, in_fmt, &seg_format_opts);
+-        av_dict_free(&seg_format_opts);
++        ret = avformat_open_input(&pls->ctx, pls->segments[0]->url, in_fmt, &options);
++        av_dict_free(&options);
+         if (ret < 0)
+             goto fail;
+ 
+-- 
+2.47.3
+

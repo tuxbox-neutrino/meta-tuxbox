@@ -1,0 +1,62 @@
+From 0a41ad005e0be7ab18fd960a691206644b923d58 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Kacper=20Michaj=C5=82ow?= <kasper93@gmail.com>
+Date: Fri, 4 Dec 2026 01:13:42 +0100
+Subject: [PATCH] avformat/hls: keep the cached AES key intact on a short read
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Read the replacement key into a temporary buffer. A failed read leaves
+the previous key URL cached, so its key bytes must stay valid too.
+
+Signed-off-by: Kacper Michajłow <kasper93@gmail.com>
+
+[Adapted to ffmpeg 4.4: the buffer is declared at the top of read_key(),
+as ffmpeg 4.4 warns about mixed declarations and code.]
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/6b22774e3fce52723ad21326f84556ef49717978]
+---
+ libavformat/hls.c | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index c7608df..1e1807c 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -1322,6 +1322,7 @@ static int read_key(HLSContext *c, struct playlist *pls, struct segment *seg,
+                     const char *key_url)
+ {
+     AVIOContext *pb = NULL;
++    uint8_t key[sizeof(pls->key)];
+ 
+     int ret = open_url(pls->parent, &pb, key_url, &c->avio_opts, NULL, NULL);
+     if (ret < 0) {
+@@ -1330,21 +1331,22 @@ static int read_key(HLSContext *c, struct playlist *pls, struct segment *seg,
+         return ret;
+     }
+ 
+-    ret = avio_read(pb, pls->key, sizeof(pls->key));
++    ret = avio_read(pb, key, sizeof(key));
+     ff_format_io_close(pls->parent, &pb);
+-    if (ret != sizeof(pls->key)) {
++    if (ret != sizeof(key)) {
+         if (ret < 0) {
+             av_log(pls->parent, AV_LOG_ERROR, "Unable to read key file %s, %s\n",
+                    seg->key, av_err2str(ret));
+         } else {
+             av_log(pls->parent, AV_LOG_ERROR, "Unable to read key file %s, read bytes %d != %zu\n",
+-                   seg->key, ret, sizeof(pls->key));
++                   seg->key, ret, sizeof(key));
+             ret = AVERROR_INVALIDDATA;
+         }
+ 
+         return ret;
+     }
+ 
++    memcpy(pls->key, key, sizeof(key));
+     av_strlcpy(pls->key_url, seg->key, sizeof(pls->key_url));
+ 
+     return 0;
+-- 
+2.47.3
+

@@ -1,0 +1,86 @@
+From 4bd1d646b274ce170140db6b7d4e18f579f750fc Mon Sep 17 00:00:00 2001
+From: developers <developers@tuxbox-neutrino.org>
+Date: Sun, 20 Dec 2026 18:44:53 +0100
+Subject: [PATCH] avformat/hls: open a restarted subdemuxer with the header's
+ options
+
+hls_read_header() opens the subdemuxer of a playlist with the segment
+format options (seg_format_options), which carry the keys a player
+passes in (decryption_key, decryption_keys), and hands it the key of
+the playlist for SAMPLE-AES in fragmented MP4 (0037).
+restart_subdemuxer() (0006: the restart of the fMP4 subdemuxer after a
+seek or a track switch) opened the new subdemuxer without either: after
+a seek or a track switch, encrypted samples were passed on undecrypted.
+
+Give the restarted subdemuxer what the header gives it: the segment
+format options, and the key of the first SAMPLE-AES media segment it
+reads data of. The segment that is read first decides, not the one the
+restart aims at, which can fail to open, expire or yield no data, and
+the keys of the caller decrypt when the key of that segment could not
+be read. Data of a segment can be read before avformat_open_input() has
+set up the private data of the subdemuxer, as when the caller lets it
+skip initial bytes; the key is then handed on right after it. When
+handing the key on fails, the restart fails, and the next read tries it
+again. As in the header, a decryption_key the caller passed is not
+replaced, and a key that changes during playback is not followed.
+
+Upstream-Status: Inappropriate [depends on 0006, which is 4.4 only]
+
+Authored with AI assistance
+---
+ libavformat/hls.c | 21 ++++++++++++++++++++-
+ 1 file changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 0065f06..7a5e25d 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -2387,7 +2387,9 @@ static void close_subdemuxer(struct playlist *pls)
+ 
+ static int restart_subdemuxer(AVFormatContext *s, struct playlist *pls)
+ {
++    HLSContext *c = s->priv_data;
+     ff_const59 AVInputFormat *in_fmt;
++    AVDictionary *options = NULL;
+     int ret;
+ 
+     if (pls->ctx)
+@@ -2416,17 +2418,34 @@ static int restart_subdemuxer(AVFormatContext *s, struct playlist *pls)
+     if ((ret = ff_copy_whiteblacklists(pls->ctx, s)) < 0)
+         goto fail;
+ 
++    /* The subdemuxer gets what it gets in hls_read_header(): the segment
++     * format options, and the key of the first SAMPLE-AES media segment it
++     * reads data of, see media_data_read(). */
++    want_demux_key(c, pls);
++    if ((ret = av_dict_copy(&options, c->seg_format_opts, 0)) < 0)
++        goto fail;
++
+     /* the url only names the input; a live playlist can be empty for a while */
+     ret = avformat_open_input(&pls->ctx, pls->n_segments ? pls->segments[0]->url : pls->url,
+-                              in_fmt, NULL);
++                              in_fmt, &options);
++    av_dict_free(&options);
+     if (ret < 0)
+         goto fail;
++    /* Data of a media segment can be read before the subdemuxer has its
++     * private data, as when the caller lets it skip initial bytes: its key
++     * goes on now, before the first packet is read. Handing the key on can
++     * also have failed while avformat_open_input() read, which the
++     * subdemuxer takes for the end of its data: the restart fails, and the
++     * next read tries again. */
++    if ((ret = hand_on_demux_key(pls)) < 0)
++        goto fail;
+     pls->has_noheader_flag = !!(pls->ctx->ctx_flags & AVFMTCTX_NOHEADER);
+     if ((ret = update_streams_from_subdemuxer(s, pls)) < 0)
+         goto fail;
+     return 0;
+ 
+ fail:
++    av_dict_free(&options);
+     /* no half opened subdemuxer, and no segment it began to read: the next
+      * read or seek starts again with the init section */
+     close_subdemuxer(pls);
+-- 
+2.47.3
+

@@ -1,0 +1,138 @@
+From f759c70d24a34b47f19e78548634109431fae768 Mon Sep 17 00:00:00 2001
+From: Michael Niedermayer <michael@niedermayer.cc>
+Date: Mon, 28 Sep 2026 18:41:48 +0200
+Subject: [PATCH] avformat/mov: append pssh init info in place instead of
+ re-parsing the side data
+
+Replaces O(n^2) by O(n) implementation
+
+Fixes: Timeout
+Found during triage/review of the security report
+Fixes: tyKGcmR25mD8
+
+[Adapted to ffmpeg 4.4: the init info is stream side data there
+(st->side_data, added with av_stream_add_side_data()), not coded side
+data of the codec parameters. Its size is an int there: refuse a
+record that would grow the side data past INT_MAX. As upstream,
+mov_switch_root() starts a new allocation for each fragment root read,
+so records spread over several roots are still copied once per root.]
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/71403a21b02a92b925e26e609e9bd3e48df451cf]
+---
+ libavformat/isom.h |  2 ++
+ libavformat/mov.c  | 65 ++++++++++++++++++++++++++--------------------
+ 2 files changed, 39 insertions(+), 28 deletions(-)
+
+diff --git a/libavformat/isom.h b/libavformat/isom.h
+index 6b9d32a..5f60c8c 100644
+--- a/libavformat/isom.h
++++ b/libavformat/isom.h
+@@ -282,6 +282,8 @@ typedef struct MOVContext {
+     int use_mfra_for;
+     int has_looked_for_mfra;
+     MOVFragmentIndex frag_index;
++    uint8_t *pssh_side_data;
++    unsigned int pssh_side_data_allocated;
+     int atom_depth;
+     unsigned int aax_mode;  ///< 'aax' file has been detected
+     uint8_t file_key[20];
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index 265ac23..6450898 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -6462,12 +6462,12 @@ static int mov_read_saio(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+ 
+ static int mov_read_pssh(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+ {
+-    AVEncryptionInitInfo *info, *old_init_info;
++    AVEncryptionInitInfo *info;
+     uint8_t **key_ids;
+     AVStream *st;
+-    uint8_t *side_data, *extra_data, *old_side_data;
+-    size_t side_data_size;
+-    buffer_size_t old_side_data_size;
++    AVPacketSideData *old_side_data = NULL;
++    uint8_t *side_data = NULL, *extra_data;
++    size_t side_data_size = 0;
+     int ret = 0;
+     unsigned int version, kid_count, extra_data_size, alloc_size = 0;
+ 
+@@ -6544,35 +6544,43 @@ static int mov_read_pssh(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+     info->data = extra_data;
+     info->data_size = extra_data_size;
+ 
+-    // If there is existing initialization data, append to the list.
+-    old_side_data = av_stream_get_side_data(st, AV_PKT_DATA_ENCRYPTION_INIT_INFO, &old_side_data_size);
++    for (int i = 0; i < st->nb_side_data; i++)
++        if (st->side_data[i].type == AV_PKT_DATA_ENCRYPTION_INIT_INFO)
++            old_side_data = &st->side_data[i];
++
++    // If there is existing initialization data, append the new record to it.
+     if (old_side_data) {
+-        old_init_info = av_encryption_init_info_get_side_data(old_side_data, old_side_data_size);
+-        if (old_init_info) {
+-            // Append to the end of the list.
+-            for (AVEncryptionInitInfo *cur = old_init_info;; cur = cur->next) {
+-                if (!cur->next) {
+-                    cur->next = info;
+-                    break;
+-                }
+-            }
+-            info = old_init_info;
+-        } else {
+-            // Assume existing side-data will be valid, so the only error we could get is OOM.
+-            ret = AVERROR(ENOMEM);
+-            goto finish;
+-        }
++        side_data      = old_side_data->data;
++        side_data_size = old_side_data->size;
++    }
++    // Stream side data has an int size: refuse a record that would grow it
++    // past INT_MAX (4 bytes hold the record count, 16 the sizes of a record).
++    if ((old_side_data ? side_data_size : 4) + 16 + (uint64_t)info->system_id_size +
++        (uint64_t)info->num_key_ids * info->key_id_size + info->data_size > INT_MAX) {
++        av_log(c->fc, AV_LOG_ERROR, "pssh init info too large\n");
++        ret = AVERROR_INVALIDDATA;
++        goto finish;
+     }
++    if (!old_side_data || side_data != c->pssh_side_data)
++        c->pssh_side_data_allocated = 0;
+ 
+-    side_data = av_encryption_init_info_add_side_data(info, &side_data_size);
+-    if (!side_data) {
+-        ret = AVERROR(ENOMEM);
++    ret = av_encryption_init_info_append_side_data(&side_data, &side_data_size,
++                                                   &c->pssh_side_data_allocated, info);
++    if (ret < 0)
+         goto finish;
++
++    if (old_side_data) {
++        old_side_data->data = side_data;
++        old_side_data->size = side_data_size;
++    } else {
++        ret = av_stream_add_side_data(st, AV_PKT_DATA_ENCRYPTION_INIT_INFO,
++                                      side_data, side_data_size);
++        if (ret < 0) {
++            av_free(side_data);
++            goto finish;
++        }
+     }
+-    ret = av_stream_add_side_data(st, AV_PKT_DATA_ENCRYPTION_INIT_INFO,
+-                                  side_data, side_data_size);
+-    if (ret < 0)
+-        av_free(side_data);
++    c->pssh_side_data = side_data;
+ 
+ finish:
+     av_encryption_init_info_free(info);
+@@ -8251,6 +8259,7 @@ static int mov_switch_root(AVFormatContext *s, int64_t target, int index)
+     }
+ 
+     mov->found_mdat = 0;
++    mov->pssh_side_data = NULL;
+ 
+     ret = mov_read_default(mov, s->pb, (MOVAtom){ AV_RL32("root"), INT64_MAX });
+     if (ret < 0)
+-- 
+2.47.3
+

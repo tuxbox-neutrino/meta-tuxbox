@@ -1,0 +1,63 @@
+From cefd57089cebbb265224009ea2fa3fc968fafb18 Mon Sep 17 00:00:00 2001
+From: Steven Liu <lq@chinaffmpeg.org>
+Date: Tue, 10 Nov 2026 15:04:35 +0800
+Subject: [PATCH] avformat/mov: use a local variable for the default tenc
+ encryption info
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/357afd3340eb25be5af62e605172809906122dcd]
+---
+ libavformat/mov.c | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index 6450898..fafd88d 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -6622,6 +6622,7 @@ static int mov_read_tenc(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+ {
+     AVStream *st;
+     MOVStreamContext *sc;
++    AVEncryptionInfo *info;
+     unsigned int version, pattern, is_protected, iv_size;
+ 
+     if (c->fc->nb_streams < 1)
+@@ -6640,6 +6641,7 @@ static int mov_read_tenc(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+             return AVERROR(ENOMEM);
+         }
+     }
++    info = sc->cenc.default_encrypted_sample;
+ 
+     if (atom.size < 20)
+         return AVERROR_INVALIDDATA;
+@@ -6651,8 +6653,8 @@ static int mov_read_tenc(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+     pattern = avio_r8(pb);
+ 
+     if (version > 0) {
+-        sc->cenc.default_encrypted_sample->crypt_byte_block = pattern >> 4;
+-        sc->cenc.default_encrypted_sample->skip_byte_block = pattern & 0xf;
++        info->crypt_byte_block = pattern >> 4;
++        info->skip_byte_block = pattern & 0xf;
+     }
+ 
+     is_protected = avio_r8(pb);
+@@ -6668,7 +6670,7 @@ static int mov_read_tenc(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+         return AVERROR_INVALIDDATA;
+     }
+     sc->cenc.per_sample_iv_size = iv_size;
+-    if (avio_read(pb, sc->cenc.default_encrypted_sample->key_id, 16) != 16) {
++    if (avio_read(pb, info->key_id, 16) != 16) {
+         av_log(c->fc, AV_LOG_ERROR, "failed to read the default key ID\n");
+         return AVERROR_INVALIDDATA;
+     }
+@@ -6680,7 +6682,7 @@ static int mov_read_tenc(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+             return AVERROR_INVALIDDATA;
+         }
+ 
+-        if (avio_read(pb, sc->cenc.default_encrypted_sample->iv, iv_size) != iv_size) {
++        if (avio_read(pb, info->iv, iv_size) != iv_size) {
+             av_log(c->fc, AV_LOG_ERROR, "failed to read the default IV\n");
+             return AVERROR_INVALIDDATA;
+         }
+-- 
+2.47.3
+

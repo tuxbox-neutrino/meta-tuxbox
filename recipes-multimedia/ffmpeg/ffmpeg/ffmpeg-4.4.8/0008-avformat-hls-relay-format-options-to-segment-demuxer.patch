@@ -1,0 +1,72 @@
+From 7d830f7c10c4c2f221eb9d424ada2f27f5aea26b Mon Sep 17 00:00:00 2001
+From: Gyan Doshi <ffmpeg@gyani.pro>
+Date: Sat, 29 May 2021 15:27:18 +0530
+Subject: [PATCH 01/20] avformat/hls: relay format options to segment demuxer
+
+Signed-off-by: Gyan Doshi <ffmpeg@gyani.pro>
+Reviewed-by: Steven Liu <lq@chinaffmpeg.org>
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/51f1194edae2020ec99b816bd045a29db0e469f8]
+---
+ doc/demuxers.texi | 3 +++
+ libavformat/hls.c | 9 ++++++++-
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/doc/demuxers.texi b/doc/demuxers.texi
+index 6c94863271..d7c787b6e2 100644
+--- a/doc/demuxers.texi
++++ b/doc/demuxers.texi
+@@ -353,6 +353,9 @@ Enabled by default for HTTP/1.1 servers.
+ @item http_seekable
+ Use HTTP partial requests for downloading HTTP segments.
+ 0 = disable, 1 = enable, -1 = auto, Default is auto.
++
++@item seg_format_options
++Set options for the demuxer of media segments using a list of key=value pairs separated by @code{:}.
+ @end table
+ 
+ @section image2
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 997cd6d580..c8cfbebdd7 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -207,6 +207,7 @@ typedef struct HLSContext {
+     int64_t cur_timestamp;
+     AVIOInterruptCB *interrupt_callback;
+     AVDictionary *avio_opts;
++    AVDictionary *seg_format_opts;
+     char *allowed_extensions;
+     char *allowed_segment_extensions;
+     int extension_picky;
+@@ -2053,6 +2054,7 @@ static int hls_read_header(AVFormatContext *s)
+         struct playlist *pls = c->playlists[i];
+         char *url;
+         ff_const59 AVInputFormat *in_fmt = NULL;
++        AVDictionary *seg_format_opts = NULL;
+ 
+         if (!(pls->ctx = avformat_alloc_context())) {
+             ret = AVERROR(ENOMEM);
+@@ -2116,7 +2118,10 @@ static int hls_read_header(AVFormatContext *s)
+         if ((ret = ff_copy_whiteblacklists(pls->ctx, s)) < 0)
+             goto fail;
+ 
+-        ret = avformat_open_input(&pls->ctx, pls->segments[0]->url, in_fmt, NULL);
++        av_dict_copy(&seg_format_opts, c->seg_format_opts, 0);
++
++        ret = avformat_open_input(&pls->ctx, pls->segments[0]->url, in_fmt, &seg_format_opts);
++        av_dict_free(&seg_format_opts);
+         if (ret < 0)
+             goto fail;
+ 
+@@ -2521,6 +2526,8 @@ static const AVOption hls_options[] = {
+         OFFSET(http_multiple), AV_OPT_TYPE_BOOL, {.i64 = -1}, -1, 1, FLAGS},
+     {"http_seekable", "Use HTTP partial requests, 0 = disable, 1 = enable, -1 = auto",
+         OFFSET(http_seekable), AV_OPT_TYPE_BOOL, { .i64 = -1}, -1, 1, FLAGS},
++    {"seg_format_options", "Set options for segment demuxer",
++        OFFSET(seg_format_opts), AV_OPT_TYPE_DICT, {.str = NULL}, 0, 0, FLAGS},
+     {NULL}
+ };
+ 
+-- 
+2.47.3
+

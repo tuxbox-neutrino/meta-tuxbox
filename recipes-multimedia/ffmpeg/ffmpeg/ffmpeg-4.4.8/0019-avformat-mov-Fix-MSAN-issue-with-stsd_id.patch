@@ -1,0 +1,30 @@
+From c0f83ad06ee9c5876a2c3861212ae67f7298c9b3 Mon Sep 17 00:00:00 2001
+From: Thomas Guilbert <tguilbert@chromium.org>
+Date: Wed, 15 Nov 2023 20:28:49 +0000
+Subject: [PATCH 12/20] avformat/mov: Fix MSAN issue with stsd_id
+
+Fixes: use of uninitialized value
+Fixes: bbb-320x240-2video-2audio.mp4
+
+Signed-off-by: Michael Niedermayer <michael@niedermayer.cc>
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/ff451df9479810d75851f92babd0b4290da03dd6]
+---
+ libavformat/mov.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index 86d18944c8..b6e66c015d 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -1384,6 +1384,7 @@ static int update_frag_index(MOVContext *c, int64_t offset)
+         frag_stream_info[i].index_base = -1;
+         frag_stream_info[i].index_entry = -1;
+         frag_stream_info[i].encryption_index = NULL;
++        frag_stream_info[i].stsd_id = -1;
+     }
+ 
+     if (index < c->frag_index.nb_items)
+-- 
+2.47.3
+

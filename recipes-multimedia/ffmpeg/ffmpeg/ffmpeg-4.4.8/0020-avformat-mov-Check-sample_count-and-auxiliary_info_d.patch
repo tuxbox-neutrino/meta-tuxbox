@@ -1,0 +1,36 @@
+From ea4aff6cbb5958ffaaa088a65d307bef6a983ef2 Mon Sep 17 00:00:00 2001
+From: Michael Niedermayer <michael@niedermayer.cc>
+Date: Wed, 20 Mar 2024 02:06:34 +0100
+Subject: [PATCH 13/20] avformat/mov: Check sample_count and
+ auxiliary_info_default_size to be 0
+
+This combination causes 0 size arrays to be allocated and to leak later
+
+Fixes: memleak
+Fixes: 64342/clusterfuzz-testcase-minimized-ffmpeg_dem_MOV_fuzzer-4520993686945792
+
+Found-by: continuous fuzzing process https://github.com/google/oss-fuzz/tree/master/projects/ffmpeg
+Signed-off-by: Michael Niedermayer <michael@niedermayer.cc>
+
+Upstream-Status: Backport [https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/3c43299e9e642e73b31be7ac7c49700949946e13]
+---
+ libavformat/mov.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+index b6e66c015d..e50079a55d 100644
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -6336,6 +6336,9 @@ static int mov_read_saiz(MOVContext *c, AVIOContext *pb, MOVAtom atom)
+     sample_count = avio_rb32(pb);
+ 
+     if (encryption_index->auxiliary_info_default_size == 0) {
++        if (sample_count == 0)
++            return AVERROR_INVALIDDATA;
++
+         encryption_index->auxiliary_info_sizes = av_malloc(sample_count);
+         if (!encryption_index->auxiliary_info_sizes)
+             return AVERROR(ENOMEM);
+-- 
+2.47.3
+
