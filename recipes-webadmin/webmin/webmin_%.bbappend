@@ -1,7 +1,7 @@
 WEBMIN_PORT ?= "10000"
 WEBMIN_PORT:qemux86-64 = "10001"
 
-PR:append = ".12"
+PR:append = ".13"
 
 # Theme and modules come with every installation: the boxes install no
 # recommended packages (no_install_recommends in opkg.conf).
@@ -26,12 +26,37 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 # N_ICONS_DIR for the boot image the login background links to.
 require recipes-neutrino/neutrino/neutrino-common-vars.inc
 
-SRC_URI:append = " file://neutrino-logo.png file://webmin-setup-companion"
+SRC_URI:append = " file://neutrino-logo.png file://webmin-setup-companion \
+	file://webmin-tmpfiles.conf"
+
+# Webmin's temporary files, among them uploads and backups on their way to
+# the browser, go to /tmp/.webmin by default. /tmp is a RAM disk on the
+# boxes, and their RAM is short, so the files go to the flash instead.
+# The path has the form that Webmin's Advanced Options page stores, a
+# base directory plus the default temp directory name .webmin, so that
+# saving the page keeps it while that name is not changed. The page
+# also requires every parent to be searchable by group and others, which
+# rules out Webmin's own 0700 directory /var/webmin. Webmin's periodic
+# sweep of stale temp files is a scheduled job that the package does not
+# set up, so a systemd-tmpfiles rule empties the directory at boot and
+# removes files older than seven days. Without systemd the files stay in
+# /tmp, which is emptied at boot.
+WEBMIN_TEMPDIR = "${@bb.utils.contains('DISTRO_FEATURES', 'systemd', '${localstatedir}/lib/webmin/.webmin', '', d)}"
+WEBMIN_TEMPDIR_MARK = "${localstatedir}/webmin/tempdir.set"
+FILES:${PN} += "${nonarch_libdir}/tmpfiles.d/webmin.conf"
 
 do_install:append() {
 	if [ -n "${WEBMIN_NEUTRINO_PLUGIN}" ]; then
 		install -D -m 0755 ${WORKDIR}/webmin-setup-companion \
 			${D}${WEBMIN_COMPANION}
+	fi
+
+	if [ -n "${WEBMIN_TEMPDIR}" ]; then
+		install -d -m 0755 ${D}$(dirname ${WEBMIN_TEMPDIR})
+		install -D -m 0644 ${WORKDIR}/webmin-tmpfiles.conf \
+			${D}${nonarch_libdir}/tmpfiles.d/webmin.conf
+		sed -i -e 's,@WEBMIN_TEMPDIR@,${WEBMIN_TEMPDIR},g' \
+			${D}${nonarch_libdir}/tmpfiles.d/webmin.conf
 	fi
 
 	if [ -f ${D}${sysconfdir}/webmin/miniserv.conf ]; then
@@ -46,6 +71,14 @@ do_install:append() {
 			${D}${sysconfdir}/webmin/config
 		echo "nowebminup=1" >> ${D}${sysconfdir}/webmin/config
 		echo "noselfwebminup=1" >> ${D}${sysconfdir}/webmin/config
+		if [ -n "${WEBMIN_TEMPDIR}" ]; then
+			sed -i \
+				-e '/^tempdir=/d' \
+				-e '/^tempdirdelete=/d' \
+				${D}${sysconfdir}/webmin/config
+			echo "tempdir=${WEBMIN_TEMPDIR}" >> ${D}${sysconfdir}/webmin/config
+			echo "tempdirdelete=1" >> ${D}${sysconfdir}/webmin/config
+		fi
 	fi
 
 	if [ -f ${D}${sysconfdir}/webmin/software/config ]; then
@@ -113,6 +146,31 @@ pkg_postinst:${PN}:append() {
 		if [ -x ${WEBMIN_COMPANION} ]; then
 			${WEBMIN_COMPANION} queue install || true
 		fi
+	fi
+	# opkg keeps a changed config on an update, so it may lack the temp
+	# directory setting. The setting is added once, when the config has
+	# no non-empty tempdir= and the mark is absent; the mark keeps a later
+	# return to the default in Webmin from being undone by the next update.
+	# The new config is written to a copy that replaces the original in
+	# one rename. The steps run as the condition of an if, so that a
+	# failure leaves config and mark as they were and does not end the
+	# script under "set -e" before the parts that follow, which restore
+	# the service after an upgrade.
+	cfg=$D${sysconfdir}/webmin/config
+	new=$cfg.tempdir-new
+	mark=$D${WEBMIN_TEMPDIR_MARK}
+	if [ -n "${WEBMIN_TEMPDIR}" ] && [ -f "$cfg" ] && [ ! -e "$mark" ]; then
+		if grep -q '^tempdir=.' "$cfg" || {
+			last=$(tail -c 1 "$cfg") &&
+			cp -p "$cfg" "$new" &&
+			{ sed -e '/^tempdir=/d' -e '/^tempdirdelete=/d' "$cfg" &&
+			  { [ -z "$last" ] || echo; } &&
+			  printf 'tempdir=%s\ntempdirdelete=1\n' \
+				"${WEBMIN_TEMPDIR}"; } > "$new" &&
+			mv -f "$new" "$cfg"; }; then
+			touch "$mark" || true
+		fi
+		rm -f "$new" || true
 	fi
 }
 
