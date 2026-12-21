@@ -1,7 +1,7 @@
 WEBMIN_PORT ?= "10000"
 WEBMIN_PORT:qemux86-64 = "10001"
 
-PR:append = ".13"
+PR:append = ".14"
 
 # Theme and modules come with every installation: the boxes install no
 # recommended packages (no_install_recommends in opkg.conf).
@@ -222,6 +222,51 @@ python webmin_add_restore_state() {
     d.setVar(var, postinst + d.getVar('webmin_restore_state'))
 }
 PACKAGESPLITFUNCS:append = " webmin_add_restore_state"
+
+# Webmin writes run-time state into two of its conffiles: the routes of
+# the websockets it opens into miniserv.conf (websockets_/<module>/ws-*),
+# which stay behind when their clean-up does not run, and the cached
+# end-of-life data of the OS and an empty web prefix into config. A file
+# that holds them never matches the packaged one, so opkg would keep it on
+# every update and put the new one next to it. Webmin recreates all of it.
+# opkg runs the prerm of the installed package before it compares the
+# files, and the opkg of the boxes runs the new package's preinst only
+# after that, so this part, put after the one that stops the server, drops
+# the state on an upgrade. It acts from the next update on: opkg runs the
+# prerm of the package being replaced. A file then matches the packaged
+# one again when the user changed nothing and Webmin wrote it back with
+# the keys in their order; the packaged files consist of key=value lines
+# only, without comments or blank lines, which Webmin would drop. Settings
+# of the user, and older packaged values in a file that opkg kept before,
+# still keep a file from being replaced.
+webmin_drop_run_time_state() {
+	if [ -z "$D" ] && [ "$1" = upgrade ]; then
+		if [ -f ${sysconfdir}/webmin/miniserv.conf ]; then
+			sed -i -e '\,^websockets_/[^/=]*/ws-[^/=]*=,d' \
+				${sysconfdir}/webmin/miniserv.conf || true
+		fi
+		if [ -f ${sysconfdir}/webmin/config ]; then
+			sed -i \
+				-e '/^os_eol_db=/d' \
+				-e '/^os_eol_about=/d' \
+				-e '/^os_eol_expired=/d' \
+				-e '/^os_eol_expiring=/d' \
+				-e '/^os_eol=/d' \
+				-e '/^os_eol_in=/d' \
+				-e '/^os_ext_eol=/d' \
+				-e '/^os_ext_eol_in=/d' \
+				-e '/^webprefix=$/d' \
+				${sysconfdir}/webmin/config || true
+		fi
+	fi
+}
+
+python webmin_add_drop_run_time_state() {
+    var = 'pkg_prerm:%s' % d.getVar('PN')
+    prerm = d.getVar(var) or '#!/bin/sh\n'
+    d.setVar(var, prerm + d.getVar('webmin_drop_run_time_state'))
+}
+PACKAGESPLITFUNCS:append = " webmin_add_drop_run_time_state"
 
 pkg_postrm:${PN}:append() {
 #!/bin/sh
