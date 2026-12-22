@@ -2,7 +2,7 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/base-files:"
 
 RM_WORK_EXCLUDE += "${PN}"
 
-PR:append = ".10"
+PR:append = ".11"
 
 SRC_URI += " \
 		file://backup@.service \
@@ -36,7 +36,7 @@ do_custom_baseissueinstall() {
 	do_install_basefilesissue
 	install -m 644 ${WORKDIR}/issue*  ${D}${sysconfdir}
 	cat ${WORKDIR}/banner.template								>> ${D}${sysconfdir}/welcome
-	printf "\n\nWelcome to ${DISTRO_NAME} (${IMAGE_BASENAME}) on ${MACHINE}\n"		>> ${D}${sysconfdir}/welcome
+	printf "\n\nWelcome to ${DISTRO_NAME} (${DISTRO_VERSION}) on ${MACHINE}\n"		>> ${D}${sysconfdir}/welcome
 	cat ${D}${sysconfdir}/welcome 								> ${D}${sysconfdir}/issue
 	cat ${D}${sysconfdir}/welcome 								> ${D}${sysconfdir}/issue.net
 }
