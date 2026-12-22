@@ -1,4 +1,4 @@
-PR:append = ".2"
+PR:append = ".3"
 
 # satip-client 4ae8dd5 carries the oe-alliance ioctl patch upstream now, so it
 # no longer applies to current AUTOREV heads and do_patch fails on every arm
@@ -11,11 +11,17 @@ PR:append = ".2"
 # maintained branch.
 SRC_URI:remove = "file://0001-auto-detect-and-avoid-ioctl-conflicts.patch"
 
+# The recipe follows the head of the branch. Neutrino relies on how this
+# revision behaves and the patch below changes a file that upstream often
+# works on, so raise the revision by hand and test both together.
+SRCREV = "f54c2d08084151b9ddd119ea540e42779df7dc88"
+
 # With systemd a unit starts the client, before Neutrino and only on a box that
 # has /etc/vtuner.conf. Images with SysVinit keep the script of the recipe.
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
 
 SRC_URI:append = " \
+    file://0001-vtuner-give-every-session-a-device-of-its-own.patch \
     file://satipclient.service \
     file://satipclient-prepare.sh \
     file://satipclient-wait.sh \

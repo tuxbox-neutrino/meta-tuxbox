@@ -1,0 +1,130 @@
+From 0084cb5f10b01f45347a949798f2541e26dd33a0 Mon Sep 17 00:00:00 2001
+From: Thilo Graf <dbt@novatux.de>
+Date: Tue, 22 Dec 2026 19:16:44 +0100
+Subject: [PATCH] vtuner: give every session a device of its own
+
+AllocateVtuner() takes the first device open() succeeds on and relies on
+the driver to refuse one that is in use. The driver of the HD60 lets the
+same process open a vtuner again, so with two entries in vtuner.conf both
+sessions got /dev/misc/vtuner0 and answered for the same tuner, while
+vtuner1 stayed unused.
+
+Remember which devices this process holds and pass over them. With a
+driver that refuses a second open nothing changes.
+
+Upstream-Status: Pending
+
+Authored with AI assistance
+---
+ vtuner.cpp | 32 +++++++++++++++++++++++---------
+ vtuner.h   |  2 ++
+ 2 files changed, 25 insertions(+), 9 deletions(-)
+
+diff --git a/vtuner.cpp b/vtuner.cpp
+index eeff63a..d4b2e86 100644
+--- a/vtuner.cpp
++++ b/vtuner.cpp
+@@ -29,6 +29,7 @@
+ #include <time.h>
+ #include <unistd.h>
+ #include <fcntl.h>
++#include <set>
+ 
+ #include "config.h"
+ #include "vtuner.h"
+@@ -38,6 +39,10 @@
+ 
+ const char* vtuner_path = "/dev/misc/vtuner";
+ 
++/* The vtuners this process holds. Not every driver refuses to open one of them
++   again, and then two sessions would share a tuner. */
++static std::set<int> held_vtuners;
++
+ static inline timespec operator-( const timespec &t1, const timespec &t2 )
+ {
+ 	timespec tmp;
+@@ -75,7 +80,7 @@ static inline int64_t timeout_msec ( const timespec & orig )
+ }
+ 
+ satipVtuner::satipVtuner(satipConfig* satip_cfg)
+-	:m_fd(-1), m_ioctl_offset(0), m_openok(false), tune_tries(0), timeout(), m_tone(SEC_TONE_OFF)
++	:m_fd(-1), m_index(-1), m_ioctl_offset(0), m_openok(false), tune_tries(0), timeout(), m_tone(SEC_TONE_OFF)
+ {
+ 	DEBUG(MSG_MAIN,"Create SATIP VTUNER.\n");
+ 	m_satip_cfg = satip_cfg;
+@@ -87,8 +92,7 @@ satipVtuner::satipVtuner(satipConfig* satip_cfg)
+ 
+ satipVtuner::~satipVtuner()
+ {
+-	if (m_fd >= 0)
+-		close(m_fd);
++	closeVtuner();
+ 
+ 	DEBUG(MSG_MAIN,"Destruct SATIP VTUNER.\n");
+ }
+@@ -104,7 +108,8 @@ int satipVtuner::AllocateVtuner()
+ 		sprintf(filename, "%s%d", vtuner_path, vtuner_index);
+ 		if (access (filename, 0) != 0)	break;
+ 
+-		vtuner_fd = open(filename, O_RDWR);
++		if (held_vtuners.count(vtuner_index) == 0)
++			vtuner_fd = open(filename, O_RDWR);
+ 		if (vtuner_fd < 0)	vtuner_index++;
+ 	}
+ 
+@@ -113,9 +118,22 @@ int satipVtuner::AllocateVtuner()
+ 
+ 	DEBUG(MSG_MAIN, "Allocate vtuner %s%d\n", vtuner_path, vtuner_index);
+ 
++	m_index = vtuner_index;
++	held_vtuners.insert(m_index);
++
+ 	return vtuner_fd;
+ }
+ 
++void satipVtuner::closeVtuner()
++{
++	if (m_fd < 0)
++		return;
++
++	close(m_fd);
++	m_fd = -1;
++	held_vtuners.erase(m_index);
++}
++
+ int satipVtuner::openVtuner()
+ {
+ 	int fd;
+@@ -264,11 +282,7 @@ int satipVtuner::openVtuner()
+ 	return 0;
+ 
+ error:
+-	if (m_fd >= 0)
+-	{
+-		close(m_fd);
+-		m_fd = -1;
+-	}
++	closeVtuner();
+ 	return -1;
+ }
+ 
+diff --git a/vtuner.h b/vtuner.h
+index 1f7c233..091d947 100644
+--- a/vtuner.h
++++ b/vtuner.h
+@@ -184,6 +184,7 @@ struct vtuner_message
+ class satipVtuner
+ {
+ 	int m_fd;
++	int m_index;
+ 	int m_ioctl_offset;
+ 	bool m_openok;
+ 
+@@ -200,6 +201,7 @@ class satipVtuner
+ 
+ 	int AllocateVtuner();
+ 	int openVtuner();
++	void closeVtuner();
+ 
+ 	void startTuneTimeout();
+ 	void setProperty(struct vtuner_message* msg);
