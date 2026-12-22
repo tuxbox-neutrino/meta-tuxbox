@@ -1,0 +1,22 @@
+[Unit]
+Description=Tuners of other boxes over SAT>IP
+ConditionPathExists=/etc/vtuner.conf
+# Neutrino looks for its tuners once, when it starts.
+Before=neutrino.service
+# At the first start after a flash the file may come from a settings backup.
+After=tuxbox-flash-restore.service
+
+[Service]
+Type=simple
+RuntimeDirectory=satipclient
+# After a crash satipclient-prepare compares the file with its copy.
+RuntimeDirectoryPreserve=restart
+ExecCondition=@LIBEXECDIR@/satipclient-prepare
+ExecStart=/usr/bin/satipclient
+ExecStartPost=@LIBEXECDIR@/satipclient-wait
+TimeoutStartSec=10
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=neutrino.service
