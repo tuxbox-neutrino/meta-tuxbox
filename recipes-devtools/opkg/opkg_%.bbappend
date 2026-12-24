@@ -10,7 +10,7 @@ LIC_FILES_CHKSUM += " \
 
 SRCREV_opkg-upgrade = "${AUTOREV}"
 
-PR:append = ".6"
+PR:append = ".7"
 
 SRC_URI += "git://github.com/dbt1/opkg-upgrade.git;protocol=https;name=opkg-upgrade;branch=master"
 
@@ -29,7 +29,8 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/${BPN}:"
 # version: what is installed is not turned down for that, it can be installed
 # again, and packages that need each other are upgraded together. 0016 and 0025
 # are about packages that nothing needs any more: what another package needs
-# stays, and one that is named twice is removed once.
+# stays, and one that is named twice is removed once. With 0026 a package that
+# a command names and that goes with another one as well is removed once, too.
 SRC_URI += " \
     file://0010-opkg_archive-take-a-file-that-does-not-fit-for-an-error.patch \
     file://0011-opkg_install-write-the-list-of-files-before-the-files.patch \
@@ -47,6 +48,7 @@ SRC_URI += " \
     file://0023-file_util-keep-the-list-of-a-feed-if-the-new-one-does-not-fit.patch \
     file://0024-opkg_install-leave-room-for-the-status-file.patch \
     file://0025-opkg_solver_internal-remove-an-orphan-only-once.patch \
+    file://0026-opkg_action-do-not-remove-a-package-a-second-time.patch \
 "
 
 do_install:append () {
